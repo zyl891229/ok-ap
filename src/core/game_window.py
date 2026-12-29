@@ -4,15 +4,20 @@ from contextlib import contextmanager
 
 import numpy as np
 import psutil
-import pywintypes
-import win32gui
-import win32process
+from ok.util.os_support import IS_MACOS, IS_WINDOWS
+
+if IS_WINDOWS:
+    import pywintypes
+    import win32gui
+    import win32process
 from ok.device.capture import CAPTURE_BUSY_WAIT
 from ok.task.exceptions import CaptureException
 
 from src.interaction.child_session import child_session_window_id, is_child_session_window
 from src.interaction.cloud_game import CloudCapture
-from src.patches.window_capture_patch import local_capture_hwnd
+
+if IS_WINDOWS:
+    from src.patches.window_capture_patch import local_capture_hwnd
 
 
 class ManualCaptureError(RuntimeError):
@@ -46,7 +51,7 @@ def capture_target_hwnd(window, method, *, prepare=False, refresh_child=False) -
     """仅取帧前允许还原。云游戏读取视频流，远端句柄不能交给本机 Win32。"""
     if window is None or method is None:
         return 0
-    if isinstance(method, CloudCapture):
+    if IS_MACOS or isinstance(method, CloudCapture):
         return window.hwnd if window is method.hwnd_window and method.connected() else 0
     if is_child_session_window(window):
         try:
@@ -113,6 +118,11 @@ def find_game_hwnd(
     preferred_hwnd: int | None = None,
 ) -> int:
     """Find the visible top-level game window matching the configured features."""
+    if IS_MACOS:
+        from ok import og
+
+        window = getattr(og.device_manager, "hwnd_window", None)
+        return window.hwnd if window and window.exists else 0
     exe_config = window_config.get("exe", ())
     if isinstance(exe_config, str):
         exe_items: tuple[object, ...] = (exe_config,)

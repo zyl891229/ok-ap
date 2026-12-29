@@ -9,7 +9,10 @@ from collections.abc import Callable, Iterable
 from enum import Enum, auto
 
 import psutil
-from ok.child_session import win_api
+from ok.util.os_support import IS_WINDOWS
+
+if IS_WINDOWS:
+    from ok.child_session import win_api
 
 PROCESS_START_GRACE = 10.0
 
@@ -23,6 +26,8 @@ class LaunchState(Enum):
 
 def game_running(session: int, names: Iterable[str], path: str | None) -> bool:
     """A client may be starting without a window or may hide its full path from us."""
+    if not IS_WINDOWS:
+        return False
     targets = {os.path.basename(name).casefold() for name in names if name}
     if path:
         targets.add(os.path.basename(path).casefold())

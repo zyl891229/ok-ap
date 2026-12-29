@@ -10,8 +10,11 @@ from threading import Event, Lock, Thread, Timer
 from typing import TYPE_CHECKING
 
 import numpy as np
-import win32api
-import win32gui
+from ok.util.os_support import IS_MACOS, IS_WINDOWS
+
+if IS_WINDOWS:
+    import win32api
+    import win32gui
 from ok import TaskDisabledException
 from ok.task.exceptions import CaptureBusyException
 
@@ -22,7 +25,7 @@ from src.image.combat_hud import battle_visible, on_foot_attack_visible
 from src.image.route_navigation import MinimapLocator, Scenery, encode_scene, minimap_heading, scene_image
 from src.image.team_portraits import read_team_hud
 from src.interaction.child_session import is_child_session_window
-from src.interaction.game_interaction import GameInteraction
+from src.interaction.desktop import GameInteraction
 from src.interaction.key import InputReleaseError
 from src.interaction.key_mapping import key_mapping
 from src.interaction.mouse import require_foreground
@@ -39,6 +42,16 @@ if TYPE_CHECKING:
         def has_target_lock(self, frame: np.ndarray | None) -> bool: ...
 else:
     _RouteNavigationBase = object
+
+
+def _recording_key_state(key: str) -> int:
+    if IS_MACOS:
+        from ok.device.macos_native import key_pressed
+
+        target = key_mapping.resolve(key)
+        pressed = key_pressed(target) or (target == key == "ctrl" and key_pressed("rctrl"))
+        return 0x8000 if pressed else 0
+    return win32api.GetAsyncKeyState(key_mapping.recording_vk(key))
 
 
 class RouteNavigationError(RuntimeError):
@@ -514,7 +527,7 @@ class RouteNavigationMixin(_RouteNavigationBase):
         last_fix = self.active_time()
         last_position = None
         had_focus = self.hwnd.is_foreground()
-        jump_down = had_focus and bool(win32api.GetAsyncKeyState(key_mapping.recording_vk("space")) & 0x8000)
+        jump_down = had_focus and bool(_recording_key_state("space") & 0x8000)
         landing = saving_since = None
         for _ in self.loop(time_out=math.inf, yield_frame=False):
             control.check()
@@ -538,11 +551,11 @@ class RouteNavigationMixin(_RouteNavigationBase):
             descending = steering = False
             focused = self.hwnd.is_foreground()
             if focused:
-                key = win32api.GetAsyncKeyState(key_mapping.recording_vk("space"))
+                key = _recording_key_state("space")
                 if not had_focus:
                     key &= 0x8000  # Ignore the previous-press bit left by another window.
-                descending = bool(win32api.GetAsyncKeyState(key_mapping.recording_vk("ctrl")) & 0x8000)
-                steering = any(win32api.GetAsyncKeyState(key_mapping.recording_vk(k)) & 0x8000 for k in "wasd")
+                descending = bool(_recording_key_state("ctrl") & 0x8000)
+                steering = any(_recording_key_state(k) & 0x8000 for k in "wasd")
             had_focus = focused
             position = locator.locate(frame, radius=42 if first else 24)
             if first and (position is None or not route.can_start(index, position)):
@@ -646,8 +659,11 @@ class RouteNavigationMixin(_RouteNavigationBase):
         cancelled, paused = _drive_control_state(self)
         if cancelled or paused:
             return False
+        if IS_MACOS:
+            device = self.executor.interaction
+            return bool(isinstance(device, GameInteraction) and device.hwnd_window is self.hwnd and device.can_drive())
         if is_child_session_window(self.hwnd):
-            return bool(self.hwnd.exists and self.hwnd.is_foreground())
+            return bool(self.hwnd and self.hwnd.exists and self.hwnd.is_foreground())
         hwnd = getattr(self.hwnd, "hwnd", None)
         return bool(hwnd) and (
             hwnd == win32gui.GetForegroundWindow()
@@ -665,7 +681,10 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 raise TaskDisabledException()
             return True
         if isinstance(self.executor.interaction, GameInteraction):
-            require_foreground(getattr(self.hwnd, "hwnd", None))
+            if IS_MACOS and not self.executor.interaction.can_drive():
+                self.executor.interaction.keyboard()
+            elif not IS_MACOS:
+                require_foreground(getattr(self.hwnd, "hwnd", None))
             if refused:
                 raise RouteFocusError("Route key press refused")
         return False

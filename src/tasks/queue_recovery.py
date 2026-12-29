@@ -10,7 +10,7 @@ from src.core.base_mixin.map_mixin import MapLockedError, MapUnavailableError, W
 from src.core.base_mixin.runtime_mixin import FocusRecoveryFailed
 from src.data.page import PageNotFoundError
 from src.home.reading import HomeReadError
-from src.interaction.game_interaction import GameInteraction
+from src.interaction.desktop import GameInteraction
 from src.interaction.key import InputReleaseError
 from src.interaction.mouse import InputFocusError
 from src.route.navigation import RouteFocusError, RouteNavigationError

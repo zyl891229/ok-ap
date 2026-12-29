@@ -14,12 +14,15 @@ from enum import Enum
 from typing import Protocol, cast
 
 import psutil
-import pywintypes
-import win32gui
-import win32process
+from ok.util.os_support import IS_WINDOWS
+
+if IS_WINDOWS:
+    import pywintypes
+    import win32gui
+    import win32process
+    from ok.child_session.win_api import current_session_id, process_session_id
 from ok import FinishedException, Logger, TaskDisabledException, og
 from ok.child_session.protocol import AgentError
-from ok.child_session.win_api import current_session_id, process_session_id
 from ok.core import start_controller as framework
 from ok.core.events import EventSignal, communicate
 from ok.core.start_controller import StartController
@@ -469,7 +472,7 @@ class GameLifecycle:
 
     def __init__(self, dm):
         self.dm = dm
-        self.local = SessionGame(current_session_id())
+        self.local = SessionGame(current_session_id()) if IS_WINDOWS else None
         self._lock = threading.Lock()
         self._flight: Future[tuple[bool, bool]] | None = None
         self._backend: GameBackend | None = None

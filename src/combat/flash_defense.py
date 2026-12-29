@@ -6,7 +6,10 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-import win32gui
+from ok.util.os_support import IS_MACOS, IS_WINDOWS
+
+if IS_WINDOWS:
+    import win32gui
 from ok.task.exceptions import HotkeyConfigException
 
 from src.combat.combat_events import CombatEvent, InterruptKind
@@ -14,7 +17,7 @@ from src.combat.flash_response import FlashDefenseMonitor, FlashResponse
 from src.image.combat_flash import read_combat_flash
 from src.interaction.child_session import GameChildSessionInteraction, is_child_session_window
 from src.interaction.cloud_game import CloudInteraction
-from src.interaction.game_interaction import GameInteraction
+from src.interaction.desktop import GameInteraction
 from src.interaction.key import InputReleaseError, release_held_input
 from src.interaction.mouse import InputFocusError
 
@@ -66,6 +69,8 @@ class CombatFlashDefense:
     def _is_game_foreground(self) -> bool:
         interaction = self.task.executor.interaction
         window = getattr(interaction, "hwnd_window", None)
+        if IS_MACOS:
+            return bool(window and window.is_foreground())
         if window is not None and is_child_session_window(window):
             return bool(window.exists and window.is_foreground())
         foreground = win32gui.GetForegroundWindow()
@@ -79,6 +84,8 @@ class CombatFlashDefense:
         if exit_event is not None and exit_event.is_set():
             return False
         # The deadline-aware RPC checks foreground inside the child session.
+        if IS_MACOS and isinstance(executor.interaction, GameInteraction):
+            return executor.interaction.can_drive()
         return isinstance(executor.interaction, GameChildSessionInteraction) or self._is_game_foreground()
 
     def _send_flash_key(self, key: str, wait: Callable[[float], object]) -> bool:

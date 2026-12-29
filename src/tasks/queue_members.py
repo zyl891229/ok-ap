@@ -15,7 +15,7 @@ from src.image.home_inventory import backpack_visible
 from src.image.panel_close import panel_close_visible
 from src.image.team_portraits import valid_frame
 from src.interaction.child_session import is_child_session_window
-from src.interaction.game_interaction import GameInteraction
+from src.interaction.desktop import GameInteraction
 from src.super_queue.scheduler import Defer, Done, Yield
 
 _PANEL_EXIT = ButtonThresholds.for_dark_button(

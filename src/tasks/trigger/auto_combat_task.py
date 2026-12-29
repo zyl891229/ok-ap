@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import threading
 
-import win32con
-import win32gui
 from ok import Handler, Logger, TriggerTask
+from ok.util.os_support import IS_MACOS
 from pynput import keyboard
 
 from src.combat import Combat
@@ -29,6 +28,12 @@ from src.icons import Icons
 from src.tasks.trigger.combat_disable_link import register_combat_task
 from src.tasks.trigger.star_link_state import is_star_link_visible
 
+if IS_MACOS:
+    from ok.device.macos_native import physical_key_listener
+else:
+    import win32con
+    import win32gui
+
 logger = Logger.get_logger(__name__)
 
 RED_THRESHOLD = "红条灵敏度 (%)"
@@ -46,8 +51,9 @@ FORCE_SECONDS = 3.0
 
 # 物理按键：E / R。
 SKILL_VKS = (ord("E"), ord("R"))
-INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
-KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
+if not IS_MACOS:
+    INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
+    KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
 FORCE_POLL_INTERVAL = 0.05  # 秒：禁用态需要常驻泵消费按键，run() 此时不会执行
 
 
@@ -60,7 +66,11 @@ class _SkillKeyListener:
 
     def __init__(self, task: AutoCombatTask):
         self.task = task
-        self.listener = keyboard.Listener(win32_event_filter=self._filter)
+        self.listener = (
+            physical_key_listener(lambda: task.executor.device_manager.hwnd_window, ("e", "r"), self._on_key)
+            if IS_MACOS
+            else keyboard.Listener(win32_event_filter=self._filter)
+        )
         self._handler = Handler(task.executor.exit_event, name="auto-combat-force-key", daemon=True)
         self._closed = False
 
@@ -81,10 +91,13 @@ class _SkillKeyListener:
 
     def _filter(self, msg: int, data) -> bool:
         """始终返回 False 让按键照常透传给游戏，只读取事件。"""
+        if data.flags & INJECTED or msg not in KEY_DOWN or data.vkCode not in SKILL_VKS:
+            return False
+        return self._on_key(None, True)
+
+    def _on_key(self, key, down) -> bool:
         try:
-            if data.flags & INJECTED or msg not in KEY_DOWN or data.vkCode not in SKILL_VKS:
-                return False
-            if not self.task.can_force_combat():
+            if not down or not self.task.can_force_combat():
                 return False
             self.task.mark_skill_key()
         except Exception:
@@ -270,7 +283,7 @@ class AutoCombatTask(BaseGameTask, TriggerTask):
             and not executor.paused
             and not executor.exit_event.is_set()
             and hwnd
-            and win32gui.GetForegroundWindow() == hwnd
+            and (window.is_foreground() if IS_MACOS else win32gui.GetForegroundWindow() == hwnd)
         )
 
     def _sync_listener(self) -> None:

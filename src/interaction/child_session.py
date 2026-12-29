@@ -15,22 +15,27 @@ import json
 import os
 import socket
 import struct
+import sys
 import time
-import winreg
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from functools import wraps
 from threading import Lock, RLock, Timer
 from typing import Any, cast
 
-import pywintypes
-import win32api
-import win32con
-import win32file
-import win32process
-import winerror
 from ok import Logger, og
-from ok.child_session import protocol, win_api
+from ok.child_session import protocol
+
+if sys.platform == "win32":
+    import winreg
+
+    import pywintypes
+    import win32api
+    import win32con
+    import win32file
+    import win32process
+    import winerror
+    from ok.child_session import win_api
 from ok.device.interaction_methods.base import BaseInteraction
 from ok.device.interaction_methods.child_session import ChildSessionInteraction
 
@@ -449,18 +454,26 @@ _RUN32_KEY = r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run"
 _UWP_STARTUP_ROOT = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData"
 _UWP_PROTECTED_PREFIXES = ("microsoft.windows.", "microsoftwindows.")
 
-_ROOT_NAMES = {
-    winreg.HKEY_CURRENT_USER: "HKCU",
-    winreg.HKEY_LOCAL_MACHINE: "HKLM",
-}
+_ROOT_NAMES = (
+    {}
+    if sys.platform != "win32"
+    else {
+        winreg.HKEY_CURRENT_USER: "HKCU",
+        winreg.HKEY_LOCAL_MACHINE: "HKLM",
+    }
+)
 _NAME_TO_ROOT = {name: root for root, name in _ROOT_NAMES.items()}
 _GUARD_REGISTRY_ENTRIES: tuple[tuple[int, str], ...] = (
-    (winreg.HKEY_CURRENT_USER, "DisableCurrentUserRun"),
-    (winreg.HKEY_CURRENT_USER, "DisableCurrentUserRunOnce"),
-    (winreg.HKEY_LOCAL_MACHINE, "DisableCurrentUserRun"),
-    (winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRun"),
-    (winreg.HKEY_LOCAL_MACHINE, "DisableCurrentUserRunOnce"),
-    (winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRunOnce"),
+    ()
+    if sys.platform != "win32"
+    else (
+        (winreg.HKEY_CURRENT_USER, "DisableCurrentUserRun"),
+        (winreg.HKEY_CURRENT_USER, "DisableCurrentUserRunOnce"),
+        (winreg.HKEY_LOCAL_MACHINE, "DisableCurrentUserRun"),
+        (winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRun"),
+        (winreg.HKEY_LOCAL_MACHINE, "DisableCurrentUserRunOnce"),
+        (winreg.HKEY_LOCAL_MACHINE, "DisableLocalMachineRunOnce"),
+    )
 )
 _TASK_ENUM_HIDDEN = 1
 _TASK_TRIGGER_LOGON = 9

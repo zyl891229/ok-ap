@@ -10,8 +10,11 @@ from collections.abc import Callable
 from enum import Enum
 
 import numpy as np
-import win32con
-import win32gui
+from ok.util.os_support import IS_MACOS, IS_WINDOWS
+
+if IS_WINDOWS:
+    import win32con
+    import win32gui
 from ok import Box, FinishedException, TaskDisabledException
 from ok.task.exceptions import CaptureBusyException, CaptureException
 
@@ -29,7 +32,7 @@ from src.interaction.child_session import (
     is_child_session_interaction,
     is_child_session_window,
 )
-from src.interaction.game_interaction import GameInteraction
+from src.interaction.desktop import GameInteraction
 from src.interaction.key import hold_key, release_held_input
 from src.interaction.key import move_keys as send_move_keys
 from src.interaction.mouse import (
@@ -48,11 +51,13 @@ from src.yolo.loader import YoloModelLoader
 
 feature_values = [f.value for f in fL]
 
-_user32 = ctypes.windll.user32
+_user32 = ctypes.windll.user32 if IS_WINDOWS else None
 
 
 def _find_window_by_class(class_name: str) -> int | None:
     """按类名查找窗口，返回 HWND 或 None。"""
+    if not IS_WINDOWS:
+        return None
     hwnd = _user32.FindWindowW(class_name, None)
     return hwnd if hwnd else None
 
@@ -75,6 +80,8 @@ class RuntimeMixin(TaskMixinBase):
     @property
     def GAME_CAPTURE_CONFIG(self) -> dict:
         """游戏窗口捕获配置（国服/日服 exe + UnityWndClass）。"""
+        if IS_MACOS and "macos" in app_config:
+            return {"macos": app_config["macos"]}
         return {
             "windows": {
                 "exe": app_config.get("windows", {}).get("exe", []),
@@ -97,7 +104,7 @@ class RuntimeMixin(TaskMixinBase):
     def find_tool_window_hwnd(self, tool_class: str = "Qt5152QWindowToolSaveBits") -> int:
         """在游戏主窗口的子窗口中查找工具覆盖窗口。"""
         game_hwnd = self.get_game_hwnd()
-        if not game_hwnd:
+        if not IS_WINDOWS or not game_hwnd:
             return 0
         result = [0]
 
@@ -136,6 +143,8 @@ class RuntimeMixin(TaskMixinBase):
         window = self.hwnd
         if is_child_session_window(window):
             return child_session_window_id(window) == hwnd and bool(window.is_foreground())
+        if IS_MACOS:
+            return bool(window and window.hwnd == hwnd and window.is_foreground())
         return getattr(window, "hwnd", None) == hwnd and win32gui.GetForegroundWindow() == hwnd
 
     def recover_input_focus(
@@ -279,7 +288,7 @@ class RuntimeMixin(TaskMixinBase):
             self.smooth_drag(start, end, duration=duration)
             if isinstance(device, GameInteraction):
                 # smooth_drag 只移动系统光标，本机松键消息还需要更新客户区落点。
-                device.move(*self.normalize_pos(end), down_btn=win32con.MK_LBUTTON)
+                device.move(*self.normalize_pos(end), down_btn=win32con.MK_LBUTTON if IS_WINDOWS else 1)
             self.sleep(0.1)
         finally:
             release_held_input(device, "left", mouse=True)
@@ -305,7 +314,7 @@ class RuntimeMixin(TaskMixinBase):
         if is_child_session_window(getattr(self, "hwnd", None)):
             self.ensure_in_front()
             return
-        if game_hwnd:
+        if IS_WINDOWS and game_hwnd:
             _user32.SetForegroundWindow(game_hwnd)
         else:
             self.ensure_in_front()

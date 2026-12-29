@@ -5,11 +5,15 @@ _PATCH_INSTALLED = False
 
 def install_early_startup_patches() -> None:
     """加载配置时安装，须早于 OK 筛选捕获后端和 Qt 加载翻译。"""
+    from ok.util.os_support import IS_WINDOWS
+
     from src.patches.language_patch import install_language_patch
-    from src.patches.window_capture_patch import install_window_capture_patch
 
     install_language_patch()
-    install_window_capture_patch()
+    if IS_WINDOWS:
+        from src.patches.window_capture_patch import install_window_capture_patch
+
+        install_window_capture_patch()
 
 
 def install_startup_patches():
@@ -18,8 +22,9 @@ def install_startup_patches():
     if _PATCH_INSTALLED:
         return
 
+    from ok.util.os_support import IS_WINDOWS
+
     from src.core.i18n import ensure_mo_compiled
-    from src.patches.child_session_patch import install_child_session_patch
     from src.patches.key_mapping_settings_patch import install_key_mapping_settings_patch
     from src.patches.manual_screenshot_patch import install_manual_screenshot_patch
     from src.patches.no_frame_task_patch import install_no_frame_task_patch
@@ -33,7 +38,10 @@ def install_startup_patches():
     from src.patches.trigger_suspension_patch import install_trigger_suspension_patch
 
     ensure_mo_compiled()
-    install_child_session_patch()
+    if IS_WINDOWS:
+        from src.patches.child_session_patch import install_child_session_patch
+
+        install_child_session_patch()
     install_key_mapping_settings_patch()
     install_manual_screenshot_patch()
     install_no_frame_task_patch()

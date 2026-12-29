@@ -44,9 +44,8 @@ from __future__ import annotations
 import threading
 from time import monotonic
 
-import win32con
-import win32gui
 from ok import Handler, Logger, TriggerTask
+from ok.util.os_support import IS_MACOS
 from pynput import keyboard
 
 from src.core.base_game_task import BaseGameTask
@@ -62,6 +61,12 @@ from src.image.glow_target_detector import (
 from src.interaction.child_session import is_child_session_window
 from src.tasks.trigger.star_link_state import set_star_link_visible
 
+if IS_MACOS:
+    from ok.device.macos_native import physical_key_listener
+else:
+    import win32con
+    import win32gui
+
 logger = Logger.get_logger(__name__)
 
 #: 颜色开关配置项 -> 颜色常量
@@ -76,8 +81,9 @@ E_TOGGLE_DEBOUNCE = 0.2  # 秒，防止一次物理按键触发多次 toggle
 SCENE_POLL_INTERVAL = 0.1  # 秒，常驻 Handler 维护识别状态的轮询间隔
 E_TOGGLE_MAX_AGE = 2 * SCENE_POLL_INTERVAL
 E_VK = ord("E")
-INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
-KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
+if not IS_MACOS:
+    INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
+    KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
 
 
 class _StarLinkEInput:
@@ -97,7 +103,11 @@ class _StarLinkEInput:
         self._scene_frame: object = None
         self._last_toggle_at = 0.0
         self._closed = False
-        self.listener = keyboard.Listener(win32_event_filter=self._filter)
+        self.listener = (
+            physical_key_listener(lambda: task.executor.device_manager.hwnd_window, ("e",), self._on_key)
+            if IS_MACOS
+            else keyboard.Listener(win32_event_filter=self._filter)
+        )
         self._handler = Handler(task.executor.exit_event, name="star-link-e-toggle", daemon=True)
 
     def _stopping(self) -> bool:
@@ -131,6 +141,11 @@ class _StarLinkEInput:
     def _filter(self, msg: int, data) -> bool:
         """只读取物理 E 按下，返回 False 让按键照常透传给游戏。"""
         if data.flags & INJECTED or msg not in KEY_DOWN or data.vkCode != E_VK:
+            return False
+        return self._on_key(None, True)
+
+    def _on_key(self, key, down) -> bool:
+        if not down:
             return False
         with self._lock:
             if self._closed:
@@ -209,7 +224,7 @@ class _StarLinkEInput:
             and not is_triggers_suspended(executor)
             and getattr(getattr(executor, "current_task", None), "owns_game", False) is not True
             and hwnd
-            and win32gui.GetForegroundWindow() == hwnd
+            and (window.is_foreground() if IS_MACOS else win32gui.GetForegroundWindow() == hwnd)
             and not executor.paused
             and not executor.exit_event.is_set()
         )

@@ -6,6 +6,7 @@ import numpy as np
 from ok import ConfigOption, og
 from ok.device.interaction import BaseInteraction
 from ok.feature.Box import Box
+from ok.util.os_support import IS_MACOS
 
 from src.audio.settings import SOUND_DETECTION_OPTION
 from src.core.route_settings import ROUTE_SETTINGS_OPTION
@@ -15,7 +16,7 @@ from src.interaction.child_session import (
     child_session_launch_arguments,
     device_uses_child_session,
 )
-from src.interaction.game_interaction import GameInteraction
+from src.interaction.desktop import GameInteraction
 from src.patches.startup_patches import install_early_startup_patches
 
 install_early_startup_patches()
@@ -91,6 +92,7 @@ class AppConfig(TypedDict):
     ocr: dict[str, OcrBackendConfig]
     item_map: ItemMapConfig
     windows: WindowsConfig
+    macos: NotRequired[dict]
     child_session: NotRequired[ChildSessionConfig]
     start_timeout: int
     supported_resolution: SupportedResolutionConfig
@@ -239,3 +241,8 @@ config: AppConfig = {
         ["src.tasks.trigger.auto_minigame_task", "AutoMinigameTask"],
     ],
 }
+
+if IS_MACOS:
+    from src.interaction.playcover import desktop_config
+
+    config["macos"] = desktop_config(config["windows"]["exe"])

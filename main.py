@@ -7,8 +7,8 @@ from ok.util.GlobalConfig import (
     create_basic_options,
     is_portable_install,
 )
+from ok.util.os_support import IS_MACOS
 
-from cloud.launcher import CLOUD_CONFIG_FOLDER, WindowChoiceApp, cloud_options
 from src.config import config
 from src.core.i18n import ensure_mo_compiled
 
@@ -19,6 +19,15 @@ def main(*, debug=False, cloud_profile=None, cloud_browser=None):
     ensure_mo_compiled()
 
     launch_config = config.copy()
+    if IS_MACOS:
+        from ok import OK
+
+        launch_config["debug"] = debug
+        OK(launch_config).start()
+        return
+
+    from cloud.launcher import CLOUD_CONFIG_FOLDER, WindowChoiceApp, cloud_options
+
     launch_config["onetime_tasks"] = [
         ["cloud.window_route", name] if name == "SuperQueueTask" else [module, name]
         for module, name in config["onetime_tasks"]

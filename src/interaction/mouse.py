@@ -8,9 +8,12 @@ import time
 from collections.abc import Callable
 from functools import wraps
 
-import win32api
-import win32con
-import win32gui
+from ok.util.os_support import IS_MACOS, IS_WINDOWS
+
+if IS_WINDOWS:
+    import win32api
+    import win32con
+    import win32gui
 
 from src.interaction.key import require_input
 
@@ -21,7 +24,7 @@ def _load_user32() -> ctypes.CDLL:
     return ctypes.windll.user32
 
 
-user32 = _load_user32()
+user32 = _load_user32() if IS_WINDOWS else None
 
 # Windows 鼠标事件：相对移动
 MOUSEEVENTF_MOVE = 0x0001
@@ -33,6 +36,10 @@ window_input_handlers: dict[str, Callable[..., object]] | None = None
 def _window_input(native):
     @wraps(native)
     def dispatch(*args, **kwargs):
+        if IS_MACOS and window_input_handlers is None:
+            from src.interaction.desktop import dispatch_mouse
+
+            return dispatch_mouse(native.__name__, *args, **kwargs)
         if window_input_handlers is None:
             return native(*args, **kwargs)
         handler = window_input_handlers.get(native.__name__)
@@ -57,6 +64,11 @@ def ensure_foreground(hwnd, *, activate=True) -> bool:
     """仅在输入前切换窗口。Windows 可能在 SetForegroundWindow 返回之后才完成切换。"""
     if not hwnd:
         return False
+    if IS_MACOS:
+        from ok import og
+
+        window = og.device_manager.hwnd_window
+        return bool(window and window.hwnd == hwnd and window.is_foreground())
     if win32gui.GetForegroundWindow() == hwnd:
         return True
     if not activate or not win32gui.IsWindow(hwnd):
@@ -98,6 +110,13 @@ def require_pointer_target(hwnd, point):
     """真实鼠标事件还要防止置顶窗口遮挡和等待期间光标被移走。"""
     require_foreground(hwnd)
     # Unity 锁定视角时，光标可能落在偶数尺寸客户区中心左上方一像素。
+    if IS_MACOS:
+        from ok import og
+
+        capture = og.device_manager.capture_method
+        if not capture.api.uncovered(capture.window, point):
+            raise InputFocusError("鼠标未指向目标游戏位置，已取消输入", hwnd=hwnd, activate=False)
+        return
     actual = win32api.GetCursorPos()
     target = win32gui.WindowFromPoint(actual)
     near = abs(actual[0] - point[0]) <= 1 and abs(actual[1] - point[1]) <= 1

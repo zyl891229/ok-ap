@@ -11,7 +11,7 @@ from src.core.base_mixin._typing import TaskMixinBase
 from src.interaction import mouse
 from src.interaction.child_session import is_child_session_interaction, is_child_session_window
 from src.interaction.cloud_game import CLOUD_SCROLL_CHUNK_TICKS, CloudInteraction
-from src.interaction.game_interaction import GameInteraction
+from src.interaction.desktop import GameInteraction
 from src.interaction.key import release_held_input, require_input
 from src.interaction.mouse import run_at_window_pos
 

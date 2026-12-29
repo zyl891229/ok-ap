@@ -13,7 +13,10 @@ from threading import RLock
 from urllib.parse import urljoin, urlsplit
 
 import requests
-import win32crypt
+from ok.util.os_support import IS_WINDOWS
+
+if IS_WINDOWS:
+    import win32crypt
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -152,11 +155,15 @@ class WorkshopClient:
             encrypted = self.session.read_bytes()
         except FileNotFoundError:
             return None
+        if not IS_WINDOWS:
+            raise WorkshopUnavailable("此平台不支持读取 Windows 加密会话")
         return win32crypt.CryptUnprotectData(encrypted, self.origin.encode(), None, None, 1)[1].decode()
 
     def save_login(self, token: str):
         if not token or not token.isascii() or any(char.isspace() for char in token):
             raise WorkshopError("Invalid workshop login response")
+        if not IS_WINDOWS:
+            raise WorkshopUnavailable("此平台尚未提供安全的工坊登录存储")
         encrypted = win32crypt.CryptProtectData(token.encode(), "OK-AP", self.origin.encode(), None, None, 1)
         _write(self.session, encrypted)
         self.invalidate()

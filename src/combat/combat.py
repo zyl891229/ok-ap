@@ -32,7 +32,7 @@ from src.image.combat_hud import battle_visible, read_boss_state, skill_e_cooldo
 from src.image.kibo_hunt import has_kibo_target_lock
 from src.image.team_portraits import SLOT_COUNT, valid_frame
 from src.interaction.child_session import GameChildSessionInteraction
-from src.interaction.game_interaction import GameInteraction
+from src.interaction.desktop import GameInteraction
 from src.interaction.key import require_input
 
 if TYPE_CHECKING:

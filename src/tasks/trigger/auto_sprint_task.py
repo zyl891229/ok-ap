@@ -8,16 +8,22 @@ from functools import partial
 from time import monotonic
 from typing import ClassVar
 
-import win32con
-import win32gui
 from ok import Handler, Logger, TriggerTask
+from ok.util.os_support import IS_MACOS
 from pynput import keyboard
 from pynput.keyboard import Controller, Key
 
 from src.core.base_game_task import BaseGameTask
 from src.core.trigger_suspension import is_triggers_suspended
 from src.icons import Icons
-from src.interaction.game_interaction import keyboard_key
+
+if IS_MACOS:
+    from ok.device.macos_native import physical_key_listener
+else:
+    import win32con
+    import win32gui
+
+    from src.interaction.game_interaction import keyboard_key
 from src.interaction.key_mapping import key_mapping
 from src.tasks.trigger.combat_disable_link import disable_combat_on_sprint, set_sprint_suppression
 
@@ -38,10 +44,11 @@ INTERVALS = {
 }
 KEY_DOWN_SECONDS = 0.02
 
-KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
-KEY_UP = (win32con.WM_KEYUP, win32con.WM_SYSKEYUP)
-SHIFT_VKS = (win32con.VK_SHIFT, win32con.VK_LSHIFT, win32con.VK_RSHIFT)
-INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
+if not IS_MACOS:
+    KEY_DOWN = (win32con.WM_KEYDOWN, win32con.WM_SYSKEYDOWN)
+    KEY_UP = (win32con.WM_KEYUP, win32con.WM_SYSKEYUP)
+    SHIFT_VKS = (win32con.VK_SHIFT, win32con.VK_LSHIFT, win32con.VK_RSHIFT)
+    INJECTED = win32con.LLKHF_INJECTED | win32con.LLKHF_LOWER_IL_INJECTED
 
 
 @dataclass
@@ -83,8 +90,12 @@ class _SprintInput:
         self._held_shifts: set[Key] = set()
         self._hold: _ShiftHold | None = None
         self._closed = False
-        self._keyboard = Controller()
-        self.listener = keyboard.Listener(win32_event_filter=self._filter)
+        self._keyboard = None if IS_MACOS else Controller()
+        self.listener = (
+            physical_key_listener(lambda: task.executor.device_manager.hwnd_window, ("shift", "rshift"), self._on_key)
+            if IS_MACOS
+            else keyboard.Listener(win32_event_filter=self._filter)
+        )
         self._handler = Handler(task.executor.exit_event, name="auto-sprint", daemon=True)
 
     def start(self) -> None:
@@ -112,7 +123,11 @@ class _SprintInput:
         if not down and msg not in KEY_UP:
             return False
         right = data.vkCode == win32con.VK_RSHIFT or (data.vkCode == win32con.VK_SHIFT and data.scanCode == 0x36)
-        key = Key.shift_r if right else Key.shift_l
+        if self._on_key(Key.shift_r if right else Key.shift_l, down):
+            self.listener.suppress_event()
+        return False
+
+    def _on_key(self, key, down) -> bool:
         with self._lock:
             if self._closed:
                 return False
@@ -136,9 +151,7 @@ class _SprintInput:
                     self._hold = None
                     # 全部 Shift 已松开：恢复自动战斗的 E/R 强制启动。
                     set_sprint_suppression(False)
-        if suppress:
-            self.listener.suppress_event()
-        return False
+        return suppress
 
     def _can_send(self, hold: _ShiftHold) -> bool:
         if not hold.released.is_set() and self.listener.is_alive() and self.task.can_sprint():
@@ -165,7 +178,10 @@ class _SprintInput:
             for key in shifts:
                 if not self._can_send(hold):
                     return
-                self._keyboard.release(key)
+                if IS_MACOS:
+                    self.task.executor.interaction.release_physical_key(key)
+                else:
+                    self._keyboard.release(key)
                 with self._lock:
                     hold.owned_shifts.add(key)
 
@@ -181,12 +197,20 @@ class _SprintInput:
                 )
                 if not self._can_send(hold):
                     return
-                key = keyboard_key(key_mapping.resolve(source))
-                try:
-                    self._keyboard.press(key)
-                    hold.released.wait(KEY_DOWN_SECONDS)
-                finally:
-                    self._keyboard.release(key)
+                if IS_MACOS:
+                    device = self.task.executor.interaction
+                    if device.send_key_down(source) is not False:
+                        try:
+                            hold.released.wait(KEY_DOWN_SECONDS)
+                        finally:
+                            device.send_key_up(source)
+                else:
+                    key = keyboard_key(key_mapping.resolve(source))
+                    try:
+                        self._keyboard.press(key)
+                        hold.released.wait(KEY_DOWN_SECONDS)
+                    finally:
+                        self._keyboard.release(key)
             if not hold.released.is_set():
                 delay = max(0.0, hold.next_at(count) - monotonic())
                 self._handler.post(partial(self._step, hold), delay=delay)
@@ -261,7 +285,7 @@ class AutoSprintTask(BaseGameTask, TriggerTask):
             and getattr(getattr(executor, "current_task", None), "owns_game", False) is not True
             and executor.interaction is not None
             and hwnd
-            and win32gui.GetForegroundWindow() == hwnd
+            and (window.is_foreground() if IS_MACOS else win32gui.GetForegroundWindow() == hwnd)
         )
 
     def _sync_input(self):

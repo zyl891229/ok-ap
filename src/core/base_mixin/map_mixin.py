@@ -8,6 +8,7 @@ from itertools import chain
 from typing import Literal
 
 from ok import Box
+from ok.util.os_support import IS_MACOS
 from opencc import OpenCC
 
 from src.core.base_mixin._typing import TaskMixinBase
@@ -37,7 +38,7 @@ from src.image.world_level import (
     world_level_selector_visible,
 )
 from src.interaction.child_session import is_child_session_interaction, is_child_session_window
-from src.interaction.game_interaction import GameInteraction
+from src.interaction.desktop import GameInteraction
 from src.interaction.key import InputReleaseError, release_held_input
 from src.interaction.mouse import (
     InputFocusError,
@@ -201,6 +202,8 @@ class MapMixin(TaskMixinBase):
         raise MapLocalizationError(f"Could not register terrain for map {area.id}")
 
     def _open_player_map(self):
+        if IS_MACOS and isinstance(self.executor.interaction, GameInteraction):
+            self.executor.interaction.foreground_only("map")
         self._return_map_hud()
         next_press = 0
         for frame in self.loop(time_out=9, raise_if_time_out=False):
@@ -395,7 +398,10 @@ class MapMixin(TaskMixinBase):
             return
         hwnd = self.hwnd.hwnd
         if isinstance(interaction, GameInteraction):
-            require_foreground(hwnd, activate=True)
+            if IS_MACOS:
+                interaction.foreground_only("map drag")
+            else:
+                require_foreground(hwnd, activate=True)
         elif not active_and_send_mouse_delta(hwnd, only_activate=True):
             raise MapUnavailableError("Could not focus the game to pan its map")
         self.move(*start)

@@ -1,0 +1,70 @@
+from ok.util.os_support import IS_MACOS
+
+if IS_MACOS:
+    from ok import og
+    from ok.device.macos import MacFocusError, MacInteraction
+
+    from src.interaction.key import require_input
+    from src.interaction.key_mapping import key_mapping, normalize_key
+
+    class GameInteraction(MacInteraction):
+        def _guard(self, point=None):
+            from src.interaction.mouse import InputFocusError
+
+            try:
+                return super()._guard(point)
+            except MacFocusError as exc:
+                raise InputFocusError(str(exc), hwnd=self.hwnd_window.hwnd, activate=False) from exc
+
+        def normalize_key(self, key):
+            return normalize_key(key)
+
+        def watch(self):
+            super().watch()
+            task = self.session_task
+            if task is None:
+                return
+            session = getattr(task, "queue_context", None)
+            if session is not None:
+                session.check_target()
+                session.check()
+            if getattr(task, "scheduler", None) is not None:
+                task.next_frame()
+
+        def resolve_key(self, key):
+            return key_mapping.resolve(key)
+
+        def authorize(self, control):
+            require_input(normalize_key(control))
+
+        def active_and_send_mouse_delta(self, dx=1, dy=1, activate=True, only_activate=False, delay=0.005, steps=5):
+            if only_activate:
+                return self.can_drive()
+            return self.move_relative(dx, dy, steps=steps, delay=delay)
+
+        def click_down(self, x, y, key="left"):
+            return self.mouse_down(x, y, key=key)
+
+        def click_up(self, key="left"):
+            return self.mouse_up(key=key)
+
+        def run_in_window(self, func, *args, **kwargs):
+            self._guard()
+            return func(*args, **kwargs)
+
+        def run_at_window_pos(self, func, x, y, sleep_time=0.5, *args, **kwargs):
+            self.move(x, y)
+            self._wait(sleep_time)
+            self._guard(self.capture.get_abs_cords(x, y))
+            return func(*args, **kwargs)
+
+    def dispatch_mouse(action, hwnd, *args, **kwargs):
+        from src.interaction.mouse import InputFocusError
+
+        device = og.device_manager.interaction
+        if not isinstance(device, GameInteraction) or device.hwnd_window.hwnd != hwnd:
+            raise InputFocusError("游戏窗口已改变", hwnd=hwnd, activate=False)
+        return getattr(device, action)(*args, **kwargs)
+
+else:
+    from src.interaction.game_interaction import GameInteraction as GameInteraction

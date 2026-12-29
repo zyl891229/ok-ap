@@ -6,7 +6,7 @@ import sys
 import unittest
 from collections import deque
 from concurrent.futures import Future
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from itertools import groupby
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,6 +23,7 @@ from ok.device.interaction import BaseInteraction
 from ok.task.exceptions import FinishedException
 from ok.task.TaskExecutor import TaskExecutor
 from ok.ui.qt.kit.dialogs import Dialog
+from ok.util.os_support import IS_MACOS
 from onnxocr.onnx_paddleocr import ONNXPaddleOcr
 from PySide6.QtCore import QEvent, QTimer
 from PySide6.QtWidgets import QApplication
@@ -638,7 +639,7 @@ META = {"walk": {"name": "Walk", "scheduler": CustomScheduler}}
         frames.side_effect = ["start", "save"]
         locator = self.enterContext(patch("src.route.navigation.MinimapLocator"))
         locator.return_value.locate.side_effect = positions
-        self.enterContext(patch("src.route.navigation.win32api.GetAsyncKeyState", return_value=0))
+        self.enterContext(patch("src.route.navigation._recording_key_state", return_value=0))
 
         def loop(**kwargs):
             yield None
@@ -669,7 +670,7 @@ META = {"walk": {"name": "Walk", "scheduler": CustomScheduler}}
     def test_recording_ignores_space_pressed_in_editor_when_game_regains_focus(self):
         task, control, _ = self.recording([self.start, self.site, self.site])
         task.hwnd.is_foreground.side_effect = [False, False, True, False]
-        with patch("src.route.navigation.win32api.GetAsyncKeyState", return_value=1):
+        with patch("src.route.navigation._recording_key_state", return_value=1):
             path = task._record_motion(self.route, 0, control, Mock())
         self.assertFalse(any(pose.jump for pose in path))
         task.hwnd.bring_to_front.assert_not_called()
@@ -993,11 +994,14 @@ META = {"walk": {"name": "Walk", "scheduler": CustomScheduler}}
         task.hwnd.is_foreground.return_value = False
         frame = object()
         task.executor.method.get_frame.return_value = frame
-        with (
-            patch("src.core.game_window.win32gui.IsWindow", return_value=True),
-            patch("src.core.game_window.win32gui.IsIconic", return_value=False),
-            patch("src.route.navigation.win32gui.GetForegroundWindow", return_value=12),
-        ):
+        with ExitStack() as stack:
+            if IS_MACOS:
+                task.executor.method.hwnd_window = task.hwnd
+                task.executor.method.connected.return_value = True
+            else:
+                stack.enter_context(patch("src.core.game_window.win32gui.IsWindow", return_value=True))
+                stack.enter_context(patch("src.core.game_window.win32gui.IsIconic", return_value=False))
+                stack.enter_context(patch("src.route.navigation.win32gui.GetForegroundWindow", return_value=12))
             self.assertIs(BaseRouteTask._recording_frame(task), frame)
 
             def replace(**kwargs):
