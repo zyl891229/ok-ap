@@ -171,6 +171,11 @@ class RuntimeMixin(TaskMixinBase):
             # 局部识别器异常退出时，宿主仍须核实原窗口，不能降级成普通成员失败。
             session.pending_focus = error
 
+        def input_ready(*, activate):
+            if IS_MACOS:
+                return device.can_resume_input(error.__cause__)
+            return ensure_foreground(hwnd, activate=activate)
+
         def paused():
             return self.paused or self.executor.paused or (session is not None and session.host.paused)
 
@@ -204,7 +209,7 @@ class RuntimeMixin(TaskMixinBase):
                     if paused():
                         self.executor.sleep(0.1)
                         continue
-                    focused = ensure_foreground(hwnd, activate=error.activate)
+                    focused = input_ready(activate=error.activate)
                     if not focused:
                         self.executor.sleep(max(0, min(delay, deadline - self.active_time())))
                         delay = min(delay * 2, 2)
@@ -221,7 +226,7 @@ class RuntimeMixin(TaskMixinBase):
                     check_target()
                     if self.active_time() >= deadline:
                         break
-                    if known and not paused() and (focused := ensure_foreground(hwnd, activate=False)):
+                    if known and not paused() and (focused := input_ready(activate=False)):
                         check_target()
                         if session:
                             session.pending_focus = None

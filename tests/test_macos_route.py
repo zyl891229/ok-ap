@@ -146,6 +146,39 @@ class MacRouteTest(unittest.TestCase):
         self.api.key.assert_not_called()
         self.api.activate.assert_not_called()
 
+    def test_focus_gap_releases_then_requires_fresh_recognition_to_resume_in_background(self):
+        from ok.device.macos import MacFocusPending
+
+        from src.core.base_mixin.runtime_mixin import RuntimeMixin
+        from src.interaction.mouse import InputFocusError
+
+        self.device.send_key_down("w")
+        self.api.foreground.side_effect = MacFocusPending()
+        with self.assertRaises(InputFocusError) as caught:
+            self.device.keyboard()
+        self.device.release_inputs()
+        self.assertFalse(self.device.has_held_inputs)
+        self.assertFalse(caught.exception.activate)
+        self.api.foreground.side_effect = None
+        self.route.executor.exit_event = threading.Event()
+        self.route._recovering_focus = False
+        self.route.logger = Mock()
+        self.route.active_time = Mock(return_value=0.0)
+        self.route.loop = Mock(return_value=range(2))
+        self.route.is_loading_screen = Mock(return_value=False)
+        self.route.next_frame.side_effect = ["unknown", "verified"]
+        seen = []
+
+        def recognize(frame):
+            seen.append(frame)
+            return frame == "verified"
+
+        RuntimeMixin.recover_input_focus(self.route, caught.exception, recognize, time_out=4)
+        self.assertEqual(seen, ["unknown", "verified"])
+        self.assertEqual([c.args for c in self.api.key.call_args_list], [(22, "w", True), (22, "w", False)])
+        self.api.mouse.assert_not_called()
+        self.api.activate.assert_not_called()
+
     def test_profile_button_in_foreground_and_no_implicit_activation(self):
         self.assertFalse(self.capture.bring_to_front())
         self.api.activate.assert_not_called()
