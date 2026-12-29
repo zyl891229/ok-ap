@@ -43,7 +43,15 @@ if IS_MACOS:
         def active_and_send_mouse_delta(self, dx=1, dy=1, activate=True, only_activate=False, delay=0.005, steps=5):
             if only_activate:
                 return self.can_drive()
-            return self.move_relative(dx, dy, steps=steps, delay=delay)
+            from src.image.playcover_minimap import record_camera_turn
+
+            stationary = not self.has_held_inputs
+            sent = self.move_relative(dx, dy, steps=steps, delay=delay)
+            expected = 0.0
+            if stationary and sent and not dy and self.camera_step and self.keyboard():
+                expected = max(-self.camera_step, min(dx, self.camera_step)) * 0.08
+            record_camera_turn(expected)
+            return sent
 
         def click_down(self, x, y, key="left"):
             return self.mouse_down(x, y, key=key)

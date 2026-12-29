@@ -9,7 +9,7 @@ import numpy as np
 from ok.util.os_support import IS_MACOS
 
 from src.data.game_map import MapArea
-from src.image.playcover_minimap import camera_heading, minimap, read_arrow
+from src.image.playcover_minimap import minimap, observed_heading, read_arrow
 
 
 def _terrain(image):
@@ -38,11 +38,18 @@ def _cone_edge_samples():
 
 def minimap_heading(frame, *, camera=False):
     """Clockwise from map north. The view cone follows the camera even while the body is still."""
-    if IS_MACOS and (arrow := read_arrow(frame)):
-        return camera_heading(minimap(frame, arrow)) if camera else arrow.heading
     h, w = frame.shape[:2]
+    arrow = read_arrow(frame) if IS_MACOS else None
+    if arrow and not camera:
+        return arrow.heading
     if camera:
-        crop = frame[round(55 * h / 1080) : round(192 * h / 1080), round(77 * w / 1920) : round(214 * w / 1920), :3]
+        if arrow:
+            crop = minimap(frame, arrow)
+            heading = observed_heading(crop)
+            if heading is not None:
+                return heading
+        else:
+            crop = frame[round(55 * h / 1080) : round(192 * h / 1080), round(77 * w / 1920) : round(214 * w / 1920), :3]
         if not crop.size:
             return None
         gray = cv2.cvtColor(cv2.resize(crop, (137, 137)), cv2.COLOR_BGR2GRAY)

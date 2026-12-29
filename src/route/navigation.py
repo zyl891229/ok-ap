@@ -22,6 +22,7 @@ from src.core.game_window import capture_manual_frame, capture_target_hwnd
 from src.data.feature_list import FeatureList
 from src.data.game_map import map_catalog
 from src.image.combat_hud import battle_visible, on_foot_attack_visible
+from src.image.playcover_party import party_slots
 from src.image.route_navigation import MinimapLocator, Scenery, encode_scene, minimap_heading, scene_image
 from src.image.team_portraits import read_team_hud
 from src.interaction.child_session import is_child_session_window
@@ -75,7 +76,8 @@ class RoutePathBlocked(RouteNavigationError):
 
 
 def party_and_minimap_visible(frame):
-    return any(read_team_hud(frame)) and minimap_heading(frame) is not None
+    party_visible = (IS_MACOS and party_slots(frame) is not None) or any(read_team_hud(frame))
+    return party_visible and minimap_heading(frame) is not None
 
 
 def _turn(x, z):
@@ -903,6 +905,12 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 sample_position, sampled_at = here, now
             lookahead = min(8.5, max(3.2, speed * (1.0 if flight else 0.78)))
             target = line.steer(here, lookahead)
+            if separate_camera:
+                # The mobile stick travels in discrete pulses. Do not aim through
+                # the next recorded corner before the current edge is complete.
+                edge_end = line.lengths[line.edge + 1]
+                if line.progress + lookahead > edge_end:
+                    target = line.xy[line.edge + 1]
             remaining = math.dist(poses[-1].xz, here)
             was_braking = braking
             if dismount_at is not None and course is not None and speed > 2:
@@ -1054,14 +1062,23 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 view_yaw = minimap_heading(frame, camera=True)
                 if view_yaw is not None:
                     view_yaw -= locator.area.projection.rotation_deg
-                if view_yaw is not None and (camera_yaw is None or abs(_angle(view_yaw - camera_yaw)) < 30):
+                if view_yaw is not None and (
+                    separate_camera or camera_yaw is None or abs(_angle(view_yaw - camera_yaw)) < 30
+                ):
                     camera_yaw = view_yaw
                 elif camera_yaw is None:
                     camera_yaw = heading if heading is not None else bearing
                 elif moving_fix and course is not None and now - changed_at > 0.5:
                     camera_yaw += 0.55 * _angle(course - sector * 45 - camera_yaw)
                 relative = _angle(bearing - camera_yaw)
-                if abs(_angle(relative - sector * 45)) > 30:
+                if separate_camera and not precise and view_yaw is not None and abs(relative) > 18:
+                    # Hunt.goto aligns before walking. Never pulse the movement
+                    # stick and the camera joystick at the same time.
+                    keys.set()
+                    if self._route_turn(round(relative / steering.gain), 0):
+                        self.sleep(settle)
+                        continue
+                if separate_camera or abs(_angle(relative - sector * 45)) > 30:
                     sector, changed_at = round(relative / 45) % 8, now
             jumping_in_place = not flight and remaining <= 1.15 and now < jump_until
             wanted = [] if braking or jumping_in_place else list(DIRECTIONS[sector])
@@ -1267,6 +1284,28 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 return here
         raise RouteNavigationError(self.tr("未能从小地图确认角色已停稳，已停止回放。"))
 
+    def _follow_recording(self, locator, poses, keys, flight, **options):
+        """Recover a blocked mobile walk at the next recorded fix, never on a detour's own legs."""
+        for _ in range(len(poses) - 1):
+            try:
+                return self._follow_line(locator, poses, keys, flight, **options)
+            except RoutePathBlocked as blocked:
+                keys.set()
+                index = blocked.next_index
+                if not index or not 0 < index < len(poses) or not self._can_drive():
+                    raise
+                if poses[index - 1].jump or poses[index].jump:
+                    raise
+                self._resting_position(locator)
+                target = poses[index].xz
+                self._join_ground_path(locator, target)
+                if math.dist(self._resting_position(locator), target) > 2.0:
+                    raise
+                poses = poses[index:]
+                if len(poses) == 1:
+                    return
+                options["after_transition"] = False
+
     def replay_segment(self, route, index, path, *, locator=None, take_off=None):
         if locator is None:
             target, origin = _segment_target(route, index)
@@ -1336,7 +1375,10 @@ class RouteNavigationMixin(_RouteNavigationBase):
                     release = path[end].xz if flight and end < len(path) else None
                     # A stationary dismount needs braking. The next leg verifies
                     # landing and X/Z even when lighting obscures the last air photo.
-                    self._follow_line(
+                    follow = self._follow_line
+                    if IS_MACOS and flight is None and isinstance(keys.interaction, GameInteraction):
+                        follow = self._follow_recording
+                    follow(
                         locator,
                         poses[begin:],
                         keys,
@@ -1396,9 +1438,38 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 self._join_ground_path(locator, path[0].xz)
         self.replay_segment(route, index, path, locator=locator, take_off=take_off)
 
+    def _step_around_obstacle(self, locator, attempt, target):
+        """PlayCover needs a completed sideways gesture before aiming back at the path."""
+
+        def move(controls, seconds):
+            if not self._can_drive():
+                raise RouteFocusError(self.tr("游戏窗口已失去焦点。"))
+            self._pulse(controls, seconds)
+            return self._resting_position(locator)
+
+        origin = self._resting_position(locator)
+        side, opposite = ("d", "a") if attempt % 2 else ("a", "d")
+        start = move(("s",), 0.85) if attempt else origin
+        shifted = move((side,), 1.55 if attempt else 1.1)
+        if math.dist(shifted, start) < 0.8:
+            move(("s",), 1.05)
+            shifted = move((opposite,), 1.25)
+        if math.dist(shifted, target) > 3 and math.dist(shifted, origin) > 1.4:
+            # Complete the dogleg parallel to the original approach before rejoining.
+            yaw = minimap_heading(self.next_frame(), camera=True)
+            if yaw is not None:
+                bearing = _turn(target[0] - origin[0], target[1] - origin[1])
+                relative = _angle(bearing + locator.area.projection.rotation_deg - yaw)
+                move(DIRECTIONS[round(relative / 45) % 8], 0.95)
+
     def _join_ground_path(self, locator, target):
         # A tree can obstruct the straight approach from where the action ended.
-        for sideways in (0, 6, -6):
+        mobile = IS_MACOS and isinstance(self.executor.interaction, GameInteraction)
+        # Mobile uses Hunt.goto's four bounded detours, desktop uses the original two.
+        offsets = (0,) * 5 if mobile else (0, 6, -6)
+        for attempt, sideways in enumerate(offsets):
+            if mobile and attempt:
+                self._step_around_obstacle(locator, attempt - 1, target)
             here = locator.position
             dx, dz = target[0] - here[0], target[1] - here[1]
             distance = math.hypot(dx, dz)
@@ -1416,8 +1487,10 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 ) as keys:
                     self._follow_line(locator, [RoutePose(p, False) for p in points], keys)
                 return
-            except RouteNavigationError:
-                if sideways == -6 or not self._can_drive() or locator.locate(self.next_frame()) is None:
+            except RouteNavigationError as exc:
+                if mobile and not isinstance(exc, RoutePathBlocked):
+                    raise
+                if attempt == len(offsets) - 1 or not self._can_drive() or locator.locate(self.next_frame()) is None:
                     raise
 
     def _take_off_near_point(self):

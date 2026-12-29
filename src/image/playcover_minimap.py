@@ -1,6 +1,8 @@
 """Mobile minimap geometry from mac-ap/core/navigation.py."""
 
 import math
+import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -136,6 +138,30 @@ def rotation_heading(before, after, expected):
     if blurred[i] < 10 or blurred[i] - others.max() < 3:
         return None
     return (i + expected / 2) % 360
+
+
+_last_tile = ContextVar("last_minimap_tile", default=None)
+_turn_reference = ContextVar("minimap_turn_reference", default=None)
+
+
+def record_camera_turn(expected):
+    """Bind a delivered, stationary joystick pulse to the preceding camera observation."""
+    previous = _last_tile.get()
+    _last_tile.set(None)
+    _turn_reference.set(None)
+    if previous is not None and expected and time.monotonic() - previous[0] < 2.4:
+        _turn_reference.set((time.monotonic(), previous[1], expected))
+
+
+def observed_heading(tile):
+    now = time.monotonic()
+    _last_tile.set((now, tile))
+    heading = camera_heading(tile)
+    reference = _turn_reference.get()
+    if heading is None and reference is not None and now - reference[0] < 2.4:
+        _, before, expected = reference
+        heading = rotation_heading(before, tile, expected)
+    return heading
 
 
 def camera_heading(tile):
