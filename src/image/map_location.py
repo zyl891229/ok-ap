@@ -6,6 +6,7 @@ from functools import cache
 
 import cv2
 import numpy as np
+from ok.util.os_support import IS_MACOS
 
 from src.data.game_map import MapArea, map_catalog
 from src.image.team_portraits import valid_frame
@@ -203,6 +204,14 @@ def player_arrow(frame, *, offscreen=False) -> tuple[float, float, float] | None
 
 def locate_player(frame, view: MapView | None = None, *, recentered: bool = False) -> PlayerPosition | None:
     arrow = player_arrow(frame)
+    if IS_MACOS and arrow is None and recentered:
+        # PlayCover scales the mobile marker by width. Keep registered terrain in its original coordinates.
+        h, w = frame.shape[:2]
+        padding = round(w / 1.6) - h
+        if padding > 0:
+            candidate = player_arrow(cv2.copyMakeBorder(frame, 0, padding, 0, 0, cv2.BORDER_CONSTANT))
+            if candidate and math.dist(candidate[:2], (w / 2, h / 2)) < h * 0.04:
+                arrow = candidate
     if arrow is None:
         return None
     if view is None:

@@ -455,6 +455,12 @@ def _segment_target(route, index):
 
 class RouteNavigationMixin(_RouteNavigationBase):
     def _riding(self, frame):
+        if IS_MACOS:
+            from src.image.playcover_minimap import riding_state
+
+            state = riding_state(frame)
+            if state is not None:
+                return state
         words = self.ocr(0.79, 0.525, 0.992, 0.79, frame=frame)
         # Altitude hints can remain after dismounting. The explicit Mount action
         # on the same frame takes precedence over those lingering controls.
@@ -704,7 +710,8 @@ class RouteNavigationMixin(_RouteNavigationBase):
         settled_heading = None
         stable_since = 0.0
         stable_samples = 0
-        for frame in self.loop(time_out=2.4, raise_if_time_out=False):
+        previous_probe = None
+        for attempt, frame in enumerate(self.loop(time_out=2.4, raise_if_time_out=False)):
             here = locator.locate(frame)
             if here is None:
                 return False
@@ -717,6 +724,23 @@ class RouteNavigationMixin(_RouteNavigationBase):
                     return False
                 bearing = _turn(target[0] - here[0], target[1] - here[1])
             camera = minimap_heading(frame, camera=True)
+            if IS_MACOS and (camera is None or previous_probe is not None):
+                from src.image.playcover_minimap import minimap, read_arrow, riding_state, rotation_heading
+
+                arrow = read_arrow(frame)
+                if arrow and riding_state(frame) is False:
+                    tile = minimap(frame, arrow)
+                    if previous_probe is not None:
+                        before, position, expected = previous_probe
+                        previous_probe = None
+                        if math.dist(here, position) < 1.6:
+                            moving = rotation_heading(before, tile, expected)
+                            if moving is not None and (camera is None or abs(_angle(moving - camera)) > 24):
+                                camera = moving
+                    probe = {2: 124, 5: -198, 8: -110, 10: 156}.get(attempt)
+                    if camera is None and probe and self._route_turn(probe, 0):
+                        previous_probe = (tile, here, probe * 0.26)
+                        self.sleep(0.37)
             if camera is None:
                 settled_heading = None
                 continue

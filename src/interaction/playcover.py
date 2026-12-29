@@ -14,6 +14,8 @@ def desktop_config(executables):
         "profile": Path(__file__).resolve().parents[2] / "assets/keymaps/AzurPromilia-Background.playmap",
         "movement": ("w", "d", "s", "a"),
         "camera": ("up", "right", "down", "left"),
+        # One 160 ms joystick pulse measured 26 degrees. Navigation starts at 0.08 degrees/count.
+        "camera_step": 26 / 0.08,
         "foreground_keys": ("m", "t", "esc", "alt"),
         "bindings": {
             "mouse:middle": "f6",

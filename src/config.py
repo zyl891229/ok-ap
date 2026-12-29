@@ -73,6 +73,7 @@ class SupportedResolutionConfig(TypedDict):
 
 
 class TemplateMatchingConfig(TypedDict):
+    feature_processor: NotRequired[Callable]
     template_folder: str
     default_horizontal_variance: float
     default_vertical_variance: float
@@ -243,6 +244,8 @@ config: AppConfig = {
 }
 
 if IS_MACOS:
+    from src.image.playcover_minimap import adjust_mobile_feature
     from src.interaction.playcover import desktop_config
 
+    config["template_matching"]["feature_processor"] = adjust_mobile_feature
     config["macos"] = desktop_config(config["windows"]["exe"])

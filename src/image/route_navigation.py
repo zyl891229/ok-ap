@@ -6,8 +6,10 @@ from functools import lru_cache
 
 import cv2
 import numpy as np
+from ok.util.os_support import IS_MACOS
 
 from src.data.game_map import MapArea
+from src.image.playcover_minimap import camera_heading, minimap, read_arrow
 
 
 def _terrain(image):
@@ -36,6 +38,8 @@ def _cone_edge_samples():
 
 def minimap_heading(frame, *, camera=False):
     """Clockwise from map north. The view cone follows the camera even while the body is still."""
+    if IS_MACOS and (arrow := read_arrow(frame)):
+        return camera_heading(minimap(frame, arrow)) if camera else arrow.heading
     h, w = frame.shape[:2]
     if camera:
         crop = frame[round(55 * h / 1080) : round(192 * h / 1080), round(77 * w / 1920) : round(214 * w / 1920), :3]
@@ -107,6 +111,8 @@ class MinimapLocator:
         h, w = frame.shape[:2]
         # Center of the minimap in the 1920x1080 client, with the player and outer HUD masked.
         region = frame[round(55 * h / 1080) : round(192 * h / 1080), round(77 * w / 1920) : round(214 * w / 1920)]
+        if IS_MACOS and (arrow := read_arrow(frame)):
+            region = minimap(frame, arrow)
         if not region.size:
             return None
         query = _terrain(cv2.resize(cv2.cvtColor(region[:, :, :3], cv2.COLOR_BGR2GRAY), (137, 137)))
