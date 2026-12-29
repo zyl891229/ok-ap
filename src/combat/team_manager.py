@@ -7,6 +7,7 @@ from threading import RLock
 from typing import TYPE_CHECKING
 
 import numpy as np
+from ok.util.os_support import IS_MACOS
 
 from src.char import BASE_CHAR_NAME, normalize_binding_name
 from src.char.base_char import BaseChar
@@ -17,6 +18,7 @@ from src.data.char_templates import (
     CharTemplateStore,
     load_builtin_char_templates,
 )
+from src.image.playcover_party import party_slots, reserve_portrait
 from src.image.team_portraits import SLOT_COUNT, portrait_score, read_team_hud, slot_portrait, valid_frame
 
 if TYPE_CHECKING:
@@ -55,6 +57,7 @@ class TeamManager:
             BUILTIN_CHAR_PORTRAITS_DIR if builtin_dir is None and store is None else builtin_dir
         )
         self._builtin_templates: tuple[CharTemplate, ...] | None = None
+        self._mobile_templates: tuple[CharTemplate, ...] | None = None
         self.current_team = (TeamSlot(),) * SLOT_COUNT
         self._lock = RLock()
 
@@ -74,6 +77,8 @@ class TeamManager:
 
     @staticmethod
     def team_state(frame: np.ndarray | None) -> tuple[bool, int, int]:
+        if IS_MACOS and (party := party_slots(frame)):
+            return True, party[0] - 1, len(party[1]) + 1
         contrasts = read_team_hud(frame)
         count = next((i for i, contrast in enumerate(contrasts) if not contrast), SLOT_COUNT)
         if not count or any(contrasts[count:]):
@@ -82,7 +87,13 @@ class TeamManager:
         return True, current, count
 
     def _match(
-        self, portrait: np.ndarray, templates: tuple[CharTemplate, ...], capture: bool, extra_names: Collection[str]
+        self,
+        portrait: np.ndarray,
+        templates: tuple[CharTemplate, ...],
+        capture: bool,
+        extra_names: Collection[str],
+        *,
+        mobile=False,
     ) -> TeamSlot:
         best = TeamSlot(portrait)
         for template in templates:
@@ -99,7 +110,9 @@ class TeamManager:
                 best = TeamSlot(portrait, key, name, score)
         if best.char_name == BASE_CHAR_NAME and best.template_id is None:
             builtin_best = TeamSlot(portrait)
-            for template in self._builtin():
+            if mobile and self._mobile_templates is None and self._builtin_dir is not None:
+                self._mobile_templates = load_builtin_char_templates(self._builtin_dir, mobile=True)
+            for template in (self._mobile_templates or ()) if mobile else self._builtin():
                 if template.image is None:
                     continue
                 name = template.char_name
@@ -120,6 +133,13 @@ class TeamManager:
         if not valid_frame(frame):
             return [TeamSlot()] * SLOT_COUNT
         templates = self.store.templates()
+        if IS_MACOS and (party := party_slots(frame)):
+            slots = [TeamSlot() for _ in range(SLOT_COUNT)]
+            for number, center in party[1].items():
+                slots[number - 1] = self._match(
+                    reserve_portrait(frame, center), templates, capture, extra_names, mobile=True
+                )
+            return slots
         slots = []
         for i, contrast in enumerate(read_team_hud(frame)):
             slot = self._match(slot_portrait(frame, i), templates, capture, extra_names)

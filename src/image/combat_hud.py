@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
+from ok.util.os_support import IS_MACOS
 
 from src.image.team_portraits import valid_frame
 
@@ -267,6 +268,11 @@ def skill_ready(frame, key):
     if not valid_frame(frame):
         return False
     if key in ("r", "q"):
+        if IS_MACOS:
+            from src.image.playcover_party import charged, party_slots
+
+            if party_slots(frame):
+                return charged(frame, key)
         # 能量满时整圈发白光；积蓄中的蓝色弧线和冷却数字都不会点亮整圈。
         x = 1840 if key == "r" else 1644
         ring = hud_crop(frame, x - 40, 946, x + 41, 1027)

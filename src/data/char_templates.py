@@ -20,7 +20,7 @@ from src.image.team_portraits import PORTRAIT_SIZE, builtin_portrait, builtin_po
 BUILTIN_CHAR_PORTRAITS_DIR = Path("assets/char_portraits")
 
 
-def _decode_portrait(path: Path, *, builtin: bool = False) -> np.ndarray | None:
+def _decode_portrait(path: Path, *, builtin: bool = False, mobile: bool = False) -> np.ndarray | None:
     try:
         encoded = np.frombuffer(path.read_bytes(), np.uint8)
         mode = cv2.IMREAD_UNCHANGED if builtin else cv2.IMREAD_COLOR
@@ -30,6 +30,8 @@ def _decode_portrait(path: Path, *, builtin: bool = False) -> np.ndarray | None:
     if image is None:
         return None
     if builtin:
+        if mobile and image.ndim == 3 and image.shape[2] == 4:
+            return cv2.resize(image, (171, 171), interpolation=cv2.INTER_AREA)[57:113, 57:113].copy()
         return builtin_portrait(image)
     if image.shape[:2] != (PORTRAIT_SIZE, PORTRAIT_SIZE):
         image = cv2.resize(image, (PORTRAIT_SIZE, PORTRAIT_SIZE), interpolation=cv2.INTER_AREA)
@@ -78,7 +80,9 @@ def load_builtin_char_portraits(directory: Path = BUILTIN_CHAR_PORTRAITS_DIR) ->
     return result
 
 
-def load_builtin_char_templates(directory: Path = BUILTIN_CHAR_PORTRAITS_DIR) -> tuple[CharTemplate, ...]:
+def load_builtin_char_templates(
+    directory: Path = BUILTIN_CHAR_PORTRAITS_DIR, *, mobile: bool = False
+) -> tuple[CharTemplate, ...]:
     """加载随应用内置的角色参考头像（用于角色管理截图自动预识别）。"""
     index_path = directory / "index.json"
     try:
@@ -91,7 +95,7 @@ def load_builtin_char_templates(directory: Path = BUILTIN_CHAR_PORTRAITS_DIR) ->
     for filename, name in data.items():
         if not isinstance(filename, str) or not isinstance(name, str) or not name:
             continue
-        image = _decode_portrait(directory / filename, builtin=True)
+        image = _decode_portrait(directory / filename, builtin=True, mobile=mobile)
         if image is None:
             continue
         result.append(CharTemplate("", normalize_binding_name(name), image))

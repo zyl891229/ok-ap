@@ -834,6 +834,8 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 poses = [*poses, RoutePose(dismount_at, True)]
                 land_at_release = stop_at_end = True
         line = RecordedLine(poses)
+        settle = getattr(type(getattr(keys, "interaction", None)), "movement_settle_seconds", 0.0)
+        separate_camera = flight is None and settle > 0
         if align_departure and (flight or line.lengths[-1] > 12):
             self._face_departure(locator, line=line)
         now = last_motion = last_fix = self.active_time()
@@ -1043,7 +1045,9 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 brake_course = course
                 brake_probe = now + (0.15 if coast_seconds else 0.65)
                 brake_until = now
-            translating = precise or missed_edge is not None
+            # PlayCover's camera joystick interrupts held movement. After aligning at
+            # departure use the existing camera-relative movement controller on foot.
+            translating = precise or missed_edge is not None or separate_camera
             if translating and not braking:
                 # A short correction can be behind the player. Keep the camera still and
                 # strafe towards it; turning a moving mount through 180° traces a circle.
@@ -1106,6 +1110,17 @@ class RouteNavigationMixin(_RouteNavigationBase):
                 continue
             if lift or now < jump_until:
                 wanted.append("ctrl" if lift < 0 else "space")
+            if separate_camera and wanted and now >= jump_until:
+                # Finish each joystick chord before sampling the next course. Keep
+                # RouteKeys' independent deadline and the task's frame inspections.
+                duration = min(0.65, max(0.30, (math.dist(here, target) - 0.55) / max(speed, 5.0)))
+                try:
+                    keys.set(*wanted, max_hold=duration)
+                    self.sleep(duration)
+                finally:
+                    keys.set()
+                self.sleep(settle)
+                continue
             keys.set(*wanted)
             if not self._can_drive():
                 continue

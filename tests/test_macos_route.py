@@ -14,6 +14,31 @@ from ok.util.os_support import IS_MACOS
 
 @unittest.skipUnless(IS_MACOS, "macOS desktop")
 class MacRouteTest(unittest.TestCase):
+    def test_mobile_team_requires_distinct_slots_and_full_skill_ring(self):
+        import cv2
+
+        from src.combat.team_manager import TeamManager
+        from src.image.combat_hud import skill_ready
+        from src.image.playcover_party import _DIGITS, party_slots
+
+        frame = np.zeros((1080, 1920, 3), np.uint8)
+
+        def draw(x, y, number):
+            digit = _DIGITS[number - 1]
+            h, w = digit.shape
+            frame[y - h // 2 : y - h // 2 + h, x - w // 2 : x - w // 2 + w] = digit[:, :, None] * 255
+
+        draw(1159, 985, 2)
+        draw(1845, 291, 1)
+        draw(1845, 397, 3)
+        self.assertEqual(TeamManager.team_state(frame), (True, 1, 3))
+        self.assertFalse(skill_ready(frame, "q"))
+        cv2.circle(frame, (1456, 602), 56, (255, 255, 255), 6)
+        self.assertTrue(skill_ready(frame, "q"))
+        self.assertFalse(skill_ready(frame, "r"))
+        draw(1845, 397, 1)
+        self.assertIsNone(party_slots(frame))
+
     def setUp(self):
         from ok.device.macos import Window, bind, discover, resolve_target
 
@@ -52,6 +77,28 @@ class MacRouteTest(unittest.TestCase):
         self.route.executor.current_task = self.route
         self.enterContext(self.device.input_session(self.route))
         self.addCleanup(self.device.on_destroy)
+
+    def test_long_ground_leg_moves_relative_to_camera_and_releases_before_arrival(self):
+        from src.route.store import RoutePose
+
+        locator = Mock(position=(0, 0))
+        locator.area.projection.rotation_deg = 0
+        positions = [0, 5, 10, 15, 18.5, 19.7, 20, 20]
+        locator.locate.side_effect = [(x, 0) for x in positions]
+        keys = Mock(interaction=self.device)
+        self.route.loop = Mock(return_value=range(len(positions)))
+        self.route.active_time = Mock(side_effect=range(20))
+        self.route._route_turn = Mock()
+        self.route.sleep = Mock()
+        self.route.has_target_lock = Mock(return_value=False)
+        with patch("src.route.navigation.minimap_heading", return_value=0):
+            self.route._follow_line(locator, [RoutePose((0, 0), False), RoutePose((20, 0), False)], keys)
+        self.assertEqual(keys.set.call_args_list[0].args, ("d",))
+        for press, release in zip(keys.set.call_args_list[::2], keys.set.call_args_list[1::2], strict=True):
+            self.assertLessEqual(press.kwargs["max_hold"], 0.65)
+            self.assertEqual(release.args, ())
+        self.assertEqual(self.route.sleep.call_args_list[1].args, (self.device.movement_settle_seconds,))
+        self.route._route_turn.assert_not_called()
 
     def test_original_route_keys_and_turn_without_foreground(self):
         from src.route.navigation import RouteKeys

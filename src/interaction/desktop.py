@@ -8,6 +8,9 @@ if IS_MACOS:
     from src.interaction.key_mapping import key_mapping, normalize_key
 
     class GameInteraction(MacInteraction):
+        # mac-ap waits for the mobile stick to settle after releasing a movement gesture.
+        movement_settle_seconds = 0.37
+
         def _guard(self, point=None):
             from src.interaction.mouse import InputFocusError
 
