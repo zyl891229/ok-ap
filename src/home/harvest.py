@@ -6,6 +6,7 @@ from src.data.feature_list import FeatureList
 from src.data.page import page_home
 from src.home.buildings import BuildingNavigator
 from src.image.frame_processes import local_contrast_map
+from src.interaction.desktop import pointer_setup_budget
 
 
 def find_levelup_popup(task, frame):
@@ -18,8 +19,8 @@ def find_levelup_popup(task, frame):
     if feature is None:
         return None
     image = feature.mat
-    # The framework keeps the named box in desktop coordinates even when
-    # the feature processor has moved and resized the mobile template.
+    # Resolve the desktop box from the same reference as its template.
+    box = templates.get_box_by_name(frame, name)
     if isinstance(reference := getattr(feature, "desktop_reference", None), tuple):
         target = task.find_one(
             name,
@@ -31,11 +32,12 @@ def find_levelup_popup(task, frame):
         )
         if target:
             return target
-        image = reference[2]
+        x, y, image = reference
+        box = Box(x, y, image.shape[1], image.shape[0])
     return task.find_one(
         name,
         frame=frame,
-        box=templates.get_box_by_name(frame, name).scale(1.5),
+        box=box.scale(1.5),
         template=local_contrast_map(image),
         frame_processor=local_contrast_map,
         threshold=0.70,
@@ -66,6 +68,9 @@ def claim_home(task):
         if not task.ui_goto(page_home, interval=1.5):
             raise TaskDisabledException()
 
+    # A coordinate tap installs and then restores a PlayCover mapping. Start
+    # the normal retry delay after that work instead of during installation.
+    mapped = pointer_setup_budget(task, 1) > 0
     completed = set()
     pending = None
     pending_confirmed = False
@@ -109,7 +114,7 @@ def claim_home(task):
                     and (target := task.find_one(pending, frame=frame))
                 ):
                     task.click(target)
-                    retry_at = now + 1
+                    retry_at = (task.active_time() if mapped else now) + 1
                 if pending is not None:
                     continue
             for feature in _CLAIM_FEATURES:
@@ -117,7 +122,7 @@ def claim_home(task):
                     task.click(target)
                     pending = feature
                     pending_confirmed = False
-                    retry_at = now + 1
+                    retry_at = (task.active_time() if mapped else now) + 1
                     confirm_at = 0.0
                     home_since = now
                     break

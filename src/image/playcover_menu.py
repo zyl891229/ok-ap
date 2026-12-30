@@ -13,6 +13,9 @@ from src.data.page import (
     page_commission,
     page_home,
     page_home_buildings,
+    page_home_farm_hut,
+    page_home_order,
+    page_home_seed_storage,
     page_mail,
     page_main,
     page_menu,
@@ -102,10 +105,32 @@ def navigation_links():
         menu[page] = partial(_tap, name)
     home = page_home.links.copy()
     home[page_home_buildings] = _open_buildings
-    return {page_main: main, page_menu: menu, page_home: home}
+    home[page_home_order] = _open_orders
+    home[page_home_farm_hut] = _open_hut
+    farm = page_home_farm_hut.links.copy()
+    farm[page_home_seed_storage] = _open_seed_storage
+    return {page_main: main, page_menu: menu, page_home: home, page_home_farm_hut: farm}
+
+
+def _open_hut(task):
+    frame = task.next_frame()
+    if task._ui_page_appear_in_frame(page_home, frame):
+        task.click(task.box_of_screen(0.577, 0.85, 0.600, 0.878))
+
+
+def _open_seed_storage(task):
+    frame = task.next_frame()
+    if target := task.find_one("home_seed_manage", frame=frame, threshold=0.6):
+        task.click(target)
 
 
 def _open_buildings(task):
     frame = task.next_frame()
     if task._ui_page_appear_in_frame(page_home, frame) and (target := task.find_one("home_building_manage", frame=frame)):
         task.click(target)
+
+
+def _open_orders(task):
+    frame = task.next_frame()
+    if task._ui_page_appear_in_frame(page_home, frame):
+        task.click(task.box_of_screen(0.742, 0.85, 0.764, 0.878))

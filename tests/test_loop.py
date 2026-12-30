@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, assert_type
 from unittest.mock import patch
 
@@ -80,6 +81,18 @@ class TestLoop(unittest.TestCase):
             if len(yielded) == 3:
                 break
         self.assertEqual(yielded, ["frame_0", "frame_1", "frame_2"])
+
+    def test_dispatch_budget_excludes_only_new_device_setup_waits(self):
+        device = SimpleNamespace(input_setup_seconds=8.0)
+        self.task._executor = SimpleNamespace(interaction=device)
+        dispatch = self.task.loop(1, yield_frame=False, raise_if_time_out=False)
+        next(dispatch)
+        self.task.advance(1.2)
+        device.input_setup_seconds += 0.5
+        next(dispatch)
+        self.task.advance(0.31)
+        with self.assertRaises(StopIteration):
+            next(dispatch)
 
     def test_loop_yield_frame_false(self):
         yielded = []

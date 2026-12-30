@@ -13,6 +13,8 @@ if IS_MACOS:
         # mac-ap waits for the mobile stick to settle after releasing a movement gesture.
         movement_settle_seconds = 0.37
         prefers_quantity_buttons = True
+        # PlayCover can throttle the background game to five updates per second.
+        mapped_tap_seconds = 0.23
         # Nine wheel ticks move one row. A size-84 reversal moved 394 px at 1108p.
         scroll_stick = (9, 84)
 
@@ -96,3 +98,10 @@ if IS_MACOS:
 
 else:
     from src.interaction.game_interaction import GameInteraction as GameInteraction
+
+
+def pointer_setup_budget(task, calls):
+    """Allow for per-gesture keymap installation and restoration on PlayCover."""
+    interaction = getattr(getattr(task, "executor", None), "interaction", None)
+    setup = getattr(type(interaction), "pointer_setup_budget", None)
+    return setup(interaction, calls) if setup else 0.0

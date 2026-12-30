@@ -4,11 +4,14 @@ from dataclasses import FrozenInstanceError
 from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
+import numpy as np
+from ok import WaitFailedException
 from ok.feature.Box import Box
 
 from src.data.home_buildings import HomeBuilding
 from src.home.building_session import BuildingObservation, BuildingSession
 from src.home.buildings import BuildingIndex, BuildingNavigator
+from src.image.stability import stability_sample
 
 MILL = HomeBuilding.MILL
 FORGE = HomeBuilding.FORGE
@@ -16,6 +19,25 @@ KILN = HomeBuilding.ELEMENTAL_KILN
 
 
 class TestBuildingSession(TestCase):
+    def test_touch_rewind_rechecks_first_page_before_scrolling(self):
+        nav = BuildingNavigator(Mock())
+        nav.leave_list = Mock()
+        nav.ensure_list = Mock()
+        nav.scroll = Mock(return_value=False)
+        nav.list_frame = Mock()
+        paper = np.zeros((360, 640, 3), dtype=np.uint8)
+        nav._first_grid = stability_sample(paper)
+        crop = nav.task.box_of_screen.return_value.crop_frame
+        crop.return_value = np.full_like(paper, 255)
+        with self.assertRaises(WaitFailedException):
+            nav.seek(3, 1)
+        nav.scroll.assert_not_called()
+        crop.return_value = paper
+        nav.seek(3, 1)
+        self.assertEqual(nav.leave_list.call_count, 2)
+        self.assertEqual(nav.ensure_list.call_count, 2)
+        nav.scroll.assert_called_once_with(down=True)
+
     def setUp(self):
         self.nav = Mock(spec=BuildingNavigator)
         self.factory = Mock(return_value=self.nav)

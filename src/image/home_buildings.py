@@ -203,20 +203,28 @@ def building_grid_clear(frame) -> bool:
     return bool(_grid_columns(frame))
 
 
-def building_scroll_distance(before, after) -> int | None:
+def building_scroll_distance(before, after, *, mobile=False) -> int | None:
     """Measure a short downward scroll in the 1080p stream. Keep ambiguous cards separate."""
-    if before.shape != after.shape or before.shape[:2] != (1080, 1920):
+    if before.shape != after.shape or (not mobile and before.shape[:2] != (1080, 1920)):
         return None
+    h, w = before.shape[:2]
+    if mobile:
+        # On the three-column grid the last two views share one row.
+        bands = round(0.61 * h), round(0.71 * h)
+        reach, depth = round(0.48 * h), round(0.12 * h)
+        left, right = round(0.1 * w), round(0.79 * w)
+    else:
+        bands, reach, depth, left, right = (394, 646), 200, 148, 190, 1510
     shifts = []
-    for y in (394, 646):
-        template = before[y : y + 148, 190:1510, :3]
-        search = after[y - 200 : y + 150, 190:1510, :3]
+    for y in bands:
+        template = before[y : y + depth, left:right, :3]
+        search = after[y - reach : y + depth + 2, left:right, :3]
         response = cv2.matchTemplate(search, template, cv2.TM_CCOEFF_NORMED)
         _, score, _, (_, pos) = cv2.minMaxLoc(response)
         response[max(0, pos - 12) : pos + 13] = -1
-        if score < 0.82 or response.max() > score - 0.03 or pos >= 200:
+        if score < 0.82 or response.max() > score - 0.03 or pos >= reach:
             return None
-        shifts.append(200 - pos)
+        shifts.append(reach - pos)
     return round(sum(shifts) / 2) if abs(shifts[0] - shifts[1]) <= 4 else None
 
 

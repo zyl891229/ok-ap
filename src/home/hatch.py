@@ -8,6 +8,7 @@ from src.data.feature_list import FeatureList
 from src.data.home_buildings import HomeBuilding
 from src.data.page import page_home, page_main
 from src.home.buildings import BuildingNavigator
+from src.home.production import QUEUE_CLAIM_BOX
 from src.image.button_detector import ButtonThresholds
 from src.image.raid_notice import raid_notice_visible
 
@@ -87,7 +88,7 @@ class HatchCollector:
 
     def process_building(self) -> None:
         """逐帧处理领取结果和整列篮子，直到队列稳定且没有可领取项。"""
-        area = self.task.box_of_screen(0.21, 0.49, 0.268 if IS_MACOS else 0.25, 0.90)
+        area = self.task.box_of_screen(*QUEUE_CLAIM_BOX)
         self.claimed = 0
         empty_since = None
         last_empty = 0.0

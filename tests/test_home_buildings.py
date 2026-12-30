@@ -10,7 +10,12 @@ import numpy as np
 
 from src.data.home_buildings import HomeBuilding
 from src.data.home_recipes import RECIPES_BY_BUILDING
-from src.image.home_buildings import building_grid_clear, find_building_cards, matches_building_detail
+from src.image.home_buildings import (
+    building_grid_clear,
+    building_scroll_distance,
+    find_building_cards,
+    matches_building_detail,
+)
 from tools.game_cdn import GameResources
 from tools.home.buildings import BuildingCatalog
 from tools.home.tables import HomeTables
@@ -71,6 +76,12 @@ def render(frame, sprite):
 
 
 class BuildingRecognitionTest(unittest.TestCase):
+    def test_mobile_last_page_detects_overlapping_row_at_capture_scale(self):
+        first = read(ROOT / "tests/fixtures/home_buildings/playcover_grid.png")
+        second = np.roll(first, -302, axis=0)
+        self.assertEqual(building_scroll_distance(first, second, mobile=True), 302)
+        self.assertIsNone(building_scroll_distance(first, first, mobile=True))
+
     @classmethod
     def setUpClass(cls):
         # Some IDs reference exactly the same art. Count each distinct appearance once.

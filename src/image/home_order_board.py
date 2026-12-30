@@ -5,6 +5,7 @@ from math import isfinite
 
 import cv2
 import numpy as np
+from ok.util.os_support import IS_MACOS
 
 from src.data.home_orders import BACKPACK_ITEMS, ORDER_DEMANDS
 from src.data.home_tabs import Order
@@ -100,6 +101,11 @@ class Card:
         return Order(item, demands[item])
 
 
+def _yellow_button(frame, x, y):
+    h, s, v = cv2.split(cv2.cvtColor(frame[y - 10 : y + 10, x - 89 : x - 54], cv2.COLOR_BGR2HSV))
+    return ((h > 12) & (h < 37) & (s > 82) & (v > 175)).mean() > 0.55
+
+
 def board_row(frame):
     """Find the one row whose badges and buttons are both fully in view."""
     cards = []
@@ -113,8 +119,9 @@ def board_row(frame):
                 if len(run) < 15 or run[-1] - run[0] > 32:
                     continue
                 y = 155 + int(run[0] + run[-1]) // 2
-                button = frame[y + 254 : y + 274, x - 89 : x - 54]
-                h, s, v = cv2.split(cv2.cvtColor(button, cv2.COLOR_BGR2HSV))
-                ready = ((h > 12) & (h < 37) & (s > 82) & (v > 175)).mean() > 0.55
+                # PlayCover 的黄色提交按钮也可能命中三级徽章色，但只有按钮延伸到两侧。
+                if IS_MACOS and tier == 3 and _yellow_button(frame, x, y):
+                    continue
+                ready = _yellow_button(frame, x, y + 264)
                 cards.append(Card(x, y, tier, bool(ready)))
     return cards

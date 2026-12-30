@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from src.image.home_items import crop, reference_frame
+from src.image.home_recipes import book_offset, book_point
 
 _COLUMNS = (586, 713, 840, 967, 1094)
 
@@ -13,7 +14,7 @@ _COLUMNS = (586, 713, 840, 967, 1094)
 def queue_slot_occupied(frame, index: int) -> bool:
     """左侧四格从上到下排列。空位是暗灰色水印，放入后才会出现明亮的蛋或巢。"""
     y = 600 + index * 99
-    slot = crop(frame, 225 / 1920, (y - 27) / 1080, 285 / 1920, (y + 27) / 1080)
+    slot = crop(frame, *book_point(frame, 225 / 1920, (y - 27) / 1080), *book_point(frame, 285 / 1920, (y + 27) / 1080))
     return bool((slot[:, :, :3].max(axis=2) > 130).mean() > 0.10)
 
 
@@ -23,6 +24,12 @@ class Egg:
     y: int
     special: bool
     busy: bool
+
+
+def _book(frame):
+    # All egg coordinates are relative to the same open book as recipes.
+    dx, dy = book_offset(frame)
+    return reference_frame(frame)[dy:, dx:]
 
 
 def _straw(frame, x):
@@ -49,7 +56,7 @@ def _read_egg(frame, x, y):
 
 def visible_eggs(frame) -> list[Egg]:
     """任一列的巢都能定位行，再逐格核实，兼容滚动后不完整的首尾行。"""
-    frame = reference_frame(frame)
+    frame = _book(frame)
     columns = [_straw(frame, x) for x in _COLUMNS]
     lines = np.flatnonzero(np.max(columns, axis=0) > 4)
     eggs = []
@@ -67,7 +74,7 @@ def visible_eggs(frame) -> list[Egg]:
 
 def scroll_position(frame) -> int | None:
     """返回滑块上缘。没有滚动条时列表只有一屏。"""
-    track = reference_frame(frame)[193:935, 1200:1203, 1]
+    track = _book(frame)[193:935, 1200:1203, 1]
     gray = track.mean(axis=1)
     thumb = np.flatnonzero((gray > 165) & (gray < 190))
     return int(thumb[0]) if len(thumb) > 8 else None
@@ -75,5 +82,5 @@ def scroll_position(frame) -> int | None:
 
 def special_egg_preview(frame) -> bool:
     """右页特殊蛋的说明上方有蓝紫色资质标签，普通蛋在此处没有彩色标签。"""
-    badge = reference_frame(frame)[435:464, 1254:1332]
+    badge = _book(frame)[435:464, 1254:1332]
     return bool(np.count_nonzero(cv2.subtract(badge[:, :, 0], badge[:, :, 2]) > 20) > 200)

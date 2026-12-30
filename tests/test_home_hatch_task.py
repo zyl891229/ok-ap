@@ -11,6 +11,7 @@ from ok.feature.FeatureSet import FeatureSet
 from src.config import config
 from src.data.page import page_home_buildings, page_main
 from src.home.hatch import HatchClaimFailed, HatchCollector
+from src.home.production import count_idle_slots, find_claim_baskets
 from src.tasks.onetime.home_incubate_task import HomeIncubateTask
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -134,8 +135,11 @@ class HatchClaimTests(unittest.TestCase):
         result = _read("tests/fixtures/home_hatch/playcover_result.png")
         self.task.executor.method.height, self.task.executor.method.width = book.shape[:2]
         self.assertTrue(self.collector.nav.on_building(book, self.collector.building))
+        self.assertEqual(count_idle_slots(self.task, book), 0)
+        self.assertEqual(len(find_claim_baskets(self.task, book)), 4)
         empty = book.copy()
         empty[550:930, 440:501] = 0
+        self.assertEqual(find_claim_baskets(self.task, empty), [])
         self.task.active_time = lambda: self.tick * 0.5
         self.replay(book, result, *([empty] * 4))
         self.collector.process_building()

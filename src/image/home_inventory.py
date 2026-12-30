@@ -1,4 +1,4 @@
-"""Read the backpack's nine-column grid without opening individual item panels."""
+"""Read the backpack grid without opening individual item panels."""
 
 from collections import Counter, defaultdict
 from collections.abc import Sequence
@@ -9,6 +9,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 from cv2.typing import MatLike
+from ok.util.os_support import IS_MACOS
 
 from src.data.home_buildings import ITEM_DIR
 from src.data.home_forging import EQUIPMENT_TARGETS
@@ -25,10 +26,16 @@ EQUIP_TABS: dict[int, tuple[int, int]] = {
     5: (1142, 463),
 }
 COLUMNS = (313, 432, 551, 671, 790, 909, 1028, 1148, 1267)
+MOBILE_TABS = {31: (457, 226), 32: (655, 226), 33: (854, 226), 34: (1053, 226), 203: (457, 345)}
+MOBILE_EQUIP_TABS = {slot: (358 + (slot - 1) * 198, 463) for slot in EQUIP_TABS}
+MOBILE_BOTTOM = 871
+MOBILE_EQUIP_BOTTOM = 802
 RARITY_BGR = np.array([(173, 159, 134), (129, 210, 38), (255, 170, 52), (255, 81, 140), (41, 182, 255)])
 ROW_PITCH = 133
 SCROLL_TARGET_Y = 250
 SCROLL_PX_PER_TICK = 33.65
+# Four mapped ticks moved the PlayCover grid 141-218 reference px. Keep overlap on the longest stroke.
+MOBILE_SCROLL_PX_PER_TICK = 55
 ITEM_VIEWPORT_BOTTOM = 926
 EQUIP_VIEWPORT_BOTTOM = 865
 EQUIP_ICON_SIDE = 94
@@ -73,7 +80,55 @@ def backpack_tab(item: int) -> int:
     return 203 if tab in (204, 206) else tab
 
 
+def _desktop_bars(ref):
+    return (ref[160:210, 334:1200].max(axis=2) < 110).mean() > 0.94 and (
+        ref[210:760, 175:205].max(axis=2) < 130
+    ).mean() > 0.70
+
+
+def mobile_backpack(ref):
+    if not IS_MACOS:
+        return False
+    return (
+        (ref[215:500, 72:118, 2] > 185).sum() > 145
+        and (ref[139:185, 210:1250].max(axis=2) < 110).mean() > 0.90
+        and (ref[215:860, 65:125].max(axis=2) < 130).mean() > 0.70
+    )
+
+
+def _mobile_tab(ref, tabs):
+    matches = [
+        tab
+        for tab, (x, y) in tabs.items()
+        if (ref[y - 21 : y + 21, 72:118, 2] > 185).sum() > 145 and (ref[141:185, x - 22 : x + 22, 2] > 185).sum() > 100
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def inventory_frame(frame):
+    """Scale the eight PlayCover cards to the original 133px row pitch, preserving the tab bars and details."""
+    ref = reference_frame(frame)
+    if not mobile_backpack(ref):
+        return ref
+    image = ref.copy()
+    image[227:930, 255:1325] = 0
+    image[227:MOBILE_BOTTOM, 255:1207] = cv2.resize(ref[200:1005, 160:1350], (952, 644), interpolation=cv2.INTER_AREA)
+    return image
+
+
+def inventory_click_position(ref, cell):
+    """Map the card center back through the inventory_frame crop and resize."""
+    x, y = cell.x, cell.y + 47
+    if mobile_backpack(ref):
+        x, y = 160 + (x - 255) * 1.25, 200 + (y - 227) * 1.25
+    return x / 1920, y / 1080
+
+
 def active_tab(frame):
+    if mobile_backpack(frame):
+        return _mobile_tab(frame, MOBILE_TABS)
+    if IS_MACOS and not _desktop_bars(frame):
+        return None
     for tab, (x, y) in TABS.items():
         if (frame[y - 13 : y + 13, 175:202, 2] > 185).sum() > 100 and (
             frame[177:201, x - 13 : x + 13, 2] > 185
@@ -87,6 +142,10 @@ def active_equip_tab(frame: MatLike | None) -> int | None:
     if not isinstance(frame, np.ndarray):
         return None
     ref = reference_frame(frame)
+    if mobile_backpack(ref):
+        return _mobile_tab(ref, MOBILE_EQUIP_TABS)
+    if IS_MACOS and not _desktop_bars(ref):
+        return None
     if (ref[463 - 13 : 463 + 13, 175:202, 2] > 185).sum() <= 100:
         return None
     for slot, (x, _) in EQUIP_TABS.items():
@@ -99,8 +158,7 @@ def backpack_visible(frame: MatLike) -> bool:
     """从任意页面辨认背包时，除高亮分类外，还须核对两条深色页签栏。"""
     ref = reference_frame(frame)
     return bool(
-        (ref[160:210, 334:1200].max(axis=2) < 110).mean() > 0.94
-        and (ref[210:760, 175:205].max(axis=2) < 130).mean() > 0.70
+        (mobile_backpack(ref) or _desktop_bars(ref))
         and (active_tab(ref) is not None or active_equip_tab(ref) is not None)
     )
 
@@ -174,17 +232,25 @@ class Cell:
         return frame[self.y + 98 : self.y + 119, self.x - 37 : self.x + 38]
 
 
-def _page_scroll_ticks(last_row_y: int) -> int:
-    """Compute wheel ticks that land the row below ``last_row_y`` near ``y=250`` (centered in ``[230, 270]``)."""
-    return max(4, round((last_row_y + ROW_PITCH - SCROLL_TARGET_Y) / SCROLL_PX_PER_TICK))
+def _page_scroll_ticks(last_row_y: int, mobile: bool = False) -> int:
+    """Aim the next unread row at y=250, rounding down on PlayCover to allow for inertia."""
+    distance = last_row_y + ROW_PITCH - SCROLL_TARGET_Y
+    if mobile:
+        return max(4, distance // MOBILE_SCROLL_PX_PER_TICK)
+    return max(4, round(distance / SCROLL_PX_PER_TICK))
 
 
 def grid(frame, tab):
     """Return matched item cells and wheel ticks to the next unread row."""
     rows = _rows(frame)
+    mobile = mobile_backpack(frame)
+    columns = COLUMNS[:-1] if mobile else COLUMNS
+    bottom = MOBILE_BOTTOM if mobile else ITEM_VIEWPORT_BOTTOM
+    if mobile:
+        rows = [y for y in rows if y + 119 <= bottom]
     cards = []
     for y in rows:
-        for x in COLUMNS:
+        for x in columns:
             face = frame[y + 8 : y + 76, x - 46 : x - 37, 1].mean()
             badge = frame[y + 101 : y + 114, x - 45 : x - 32, 1].mean()
             if face < 145 or face - badge < 50:
@@ -224,20 +290,19 @@ def grid(frame, tab):
             group = [key for key in group if BACKPACK_ITEMS[key].grade == grade]
         if group:
             cells.append(Cell(x, y, tuple(group)))
-    # A wheel tick moves about 33.65 reference pixels. Target y=250 so the next
-    # unread row clears the y=230 top cutoff without clipping the fifth row.
+    # Check for another row only if the last complete row filled every column.
     next_top = rows[-1] + ROW_PITCH
-    more = cards[-1][0] == COLUMNS[-1] and (
-        next_top > ITEM_VIEWPORT_BOTTOM - 6
-        or frame[next_top + 3 : min(next_top + 15, ITEM_VIEWPORT_BOTTOM), 268:279, 1].mean() > 155
+    more = cards[-1][0] == columns[-1] and (
+        next_top > bottom - 6 or frame[next_top + 3 : min(next_top + 15, bottom), 268:279, 1].mean() > 155
     )
-    return cells, _page_scroll_ticks(rows[-1]) if more else 0
+    return cells, _page_scroll_ticks(rows[-1], mobile) if more else 0
 
 
 def equip_rows(frame: MatLike) -> list[int]:
     """Locate visible row top edges in 1080p reference coordinates on an equipment backpack page."""
     ref = reference_frame(frame)
-    return [y for y in _rows(ref) if y + 64 <= EQUIP_VIEWPORT_BOTTOM]
+    bottom = MOBILE_EQUIP_BOTTOM if mobile_backpack(ref) else EQUIP_VIEWPORT_BOTTOM
+    return [y for y in _rows(ref) if y + 64 <= bottom]
 
 
 def _equip_row_columns(ref: MatLike, y: int) -> tuple[int, ...]:
@@ -262,16 +327,15 @@ def equip_scroll_ticks(frame: MatLike, rows: Sequence[int] | None = None) -> int
     if not resolved_rows:
         return 0
     last_cols = _equip_row_columns(ref, resolved_rows[-1])
+    mobile = mobile_backpack(ref)
+    bottom = MOBILE_EQUIP_BOTTOM if mobile else EQUIP_VIEWPORT_BOTTOM
     next_top = resolved_rows[-1] + ROW_PITCH
     more = (
         bool(last_cols)
-        and last_cols[-1] == COLUMNS[-1]
-        and (
-            next_top > EQUIP_VIEWPORT_BOTTOM - 6
-            or ref[next_top + 3 : min(next_top + 15, EQUIP_VIEWPORT_BOTTOM), 268:279, 1].mean() > 155
-        )
+        and last_cols[-1] == COLUMNS[-2 if mobile else -1]
+        and (next_top > bottom - 6 or ref[next_top + 3 : min(next_top + 15, bottom), 268:279, 1].mean() > 155)
     )
-    return _page_scroll_ticks(resolved_rows[-1]) if more else 0
+    return _page_scroll_ticks(resolved_rows[-1], mobile) if more else 0
 
 
 @lru_cache(maxsize=160)
@@ -418,8 +482,9 @@ def match_equip_slot(
     resolved_rows = equip_rows(ref) if rows is None else rows
     by_keep: dict[int, list[tuple[int, int, int]]] = defaultdict(list)
     h, w = ref.shape[:2]
+    bottom = MOBILE_EQUIP_BOTTOM if mobile_backpack(ref) else EQUIP_VIEWPORT_BOTTOM
     for y in resolved_rows:
-        visible = EQUIP_VIEWPORT_BOTTOM - y - 4
+        visible = bottom - y - 4
         if visible <= 0 or y < 0 or y + EQUIP_ICON_SIDE > h:
             continue
         keep_rows = (
@@ -605,6 +670,17 @@ def particle_popup_left(frame: MatLike | None) -> int | None:
     ):
         return None
     return left
+
+
+def particle_frame(frame) -> tuple[MatLike, bool]:
+    """The PlayCover currency popup is 125% scale and anchored at the top right."""
+    ref = reference_frame(frame)
+    if IS_MACOS and not mobile_backpack(ref) and particle_popup_left(ref) is None:
+        image = np.zeros_like(ref)
+        image[:864, 384:] = cv2.resize(ref, (1536, 864), interpolation=cv2.INTER_AREA)
+        if particle_popup_left(image) is not None:
+            return image, True
+    return ref, False
 
 
 def particle_popup_visible(frame: MatLike | None) -> bool:

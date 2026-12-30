@@ -10,10 +10,16 @@ from src.home.reading import clean
 from src.image.home_buildings import matches_building_detail
 from src.image.home_hatch import Egg, queue_slot_occupied, scroll_position, special_egg_preview, visible_eggs
 from src.image.home_items import crop
+from src.image.home_recipes import book_point
 from src.image.stability import changed_pixel_ratio, stability_sample
 from src.interaction.cloud_game import cloud_scroll_budget
+from src.interaction.desktop import pointer_setup_budget
 
 _EGG_BOOK_BOX = (0.268, 0.156, 0.630, 0.870)
+
+
+def _book_box(frame, bounds):
+    return (*book_point(frame, *bounds[:2]), *book_point(frame, *bounds[2:]))
 
 
 class HatchPlacementFailed(WaitFailedException):
@@ -40,7 +46,7 @@ class HatchIncubator(HatchCollector):
         # 刚开工或收蛋重排时会短暂出现空白书页，不能作为稳态画面。
         if not visible_eggs(frame) and (require_eggs or scroll_position(frame) is not None) and not self._ready(frame):
             return None
-        book = stability_sample(crop(frame, *_EGG_BOOK_BOX))
+        book = stability_sample(crop(frame, *_book_box(frame, _EGG_BOOK_BOX)))
         slots = stability_sample(crop(frame, *IDLE_SLOT_BOX))
         return book, slots
 
@@ -115,7 +121,7 @@ class HatchIncubator(HatchCollector):
 
             if free == previous == after_start and task.active_time() >= start_at and self._ready(frame):
                 # 只约束重发。蛋名、预览图或消耗变化时不能把下一颗当成上次吞输入。
-                preview = stability_sample(crop(frame, 0.655, 0.168, 0.875, 0.394)).copy()
+                preview = stability_sample(crop(frame, *_book_box(frame, (0.655, 0.168, 0.875, 0.394)))).copy()
                 if submitted_preview is not None and (
                     queue_slot_occupied(frame, QUEUE_CAPACITY - after_start)
                     or changed_pixel_ratio(submitted_preview, preview) >= self.SETTLE_MAX_RATIO
@@ -124,7 +130,7 @@ class HatchIncubator(HatchCollector):
                     continue
                 if submitted_preview is None:
                     submitted_preview = preview
-                task.click(0.82, 0.838, after_sleep=0)
+                task.click(*book_point(frame, 0.82, 0.838), after_sleep=0)
                 if ctx:
                     ctx.pending_review = task.tr("未能确认孵化已开始，已停止放入奇波蛋。")
                 start_at = task.active_time() + 1.5
@@ -195,7 +201,7 @@ class HatchIncubator(HatchCollector):
         return False
 
     def _matched_text(self, frame, area, key):
-        boxes = self.task.ocr(*area, frame=frame, threshold=0.6)
+        boxes = self.task.ocr(*_book_box(frame, area), frame=frame, threshold=0.6)
         text = clean("".join(b.name for b in boxes))
         if any(re.search(p, text) for p in self.task.lang.home_production.matchers_for_all_locales(key)):
             return text
@@ -210,7 +216,11 @@ class HatchIncubator(HatchCollector):
         """右页可开工就停止换蛋。其他桩占用的蛋也能点选，但不会显示开始按钮。"""
         task = self.task
         attempts = 0
-        for frame, blocked in task.loop_with_raid_notice(4):
+        # The native backend installs and restores a touch binding per preview.
+        # Keep the same three attempts and the original game response window.
+        max_attempts = 3
+        timeout = 4 + pointer_setup_budget(task, max_attempts)
+        for frame, blocked in task.loop_with_raid_notice(timeout):
             if blocked or frame is None or task.is_loading_screen(frame) or not self._on_station(frame):
                 continue
             if count_idle_slots(task, frame) != free:
@@ -220,9 +230,9 @@ class HatchIncubator(HatchCollector):
             current = next((e for e in visible_eggs(frame) if e.x == egg.x and abs(e.y - egg.y) < 4), None)
             if current is None or current.special != egg.special:
                 continue
-            if current.busy or (current.special and not self.include_special) or attempts >= 3:
+            if current.busy or (current.special and not self.include_special) or attempts >= max_attempts:
                 return False
-            task.click(current.x / 1920, current.y / 1080, after_sleep=0.35)
+            task.click(*book_point(frame, current.x / 1920, current.y / 1080), after_sleep=0.35)
             attempts += 1
         task.logger.warning(f"自动孵蛋：预览超时，目标格 ({egg.x}, {egg.y})，特殊标志 {egg.special}，空位 {free}")
         raise _EggPreviewTimeout(task.tr("未能确认选中的奇波蛋可以孵化。"))

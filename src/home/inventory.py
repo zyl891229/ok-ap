@@ -13,6 +13,8 @@ from src.data.page import page_menu
 from src.home.reading import HomeReadError, item_name, ratio, recognize
 from src.image.home_inventory import (
     EQUIP_TABS,
+    MOBILE_EQUIP_TABS,
+    MOBILE_TABS,
     PARTICLE_PILL,
     TABS,
     active_equip_tab,
@@ -24,7 +26,11 @@ from src.image.home_inventory import (
     equip_scroll_ticks,
     equip_viewport_signature,
     grid,
+    inventory_click_position,
+    inventory_frame,
     match_equip_slot,
+    mobile_backpack,
+    particle_frame,
     particle_pill_pos,
     particle_popup_left,
     particle_popup_visible,
@@ -32,6 +38,7 @@ from src.image.home_inventory import (
 )
 from src.image.home_items import reference_frame
 from src.image.stability import RegionSettle
+from src.interaction.desktop import pointer_setup_budget
 
 COMPASS_NAMES = {1830001: "praise_compass", 1830002: "fertility_compass"}
 PARTICLE_DISMISS_POS = (1912, 1072)
@@ -49,12 +56,16 @@ class HomeInventory:
         self._last_scroll_bounced = False
 
     def _scroll_page(self, ticks: int, *, after_sleep: float) -> None:
+        # PlayCover already splits the displacement into continuous drags.
+        # Splitting it again would reinstall the keymap between wheel chunks.
+        interaction = getattr(getattr(self.task, "executor", None), "interaction", None)
+        mapped = getattr(interaction, "mapped_pointer_enabled", False) is True
         self.task.scroll_relative(
             0.42,
             0.65,
             -ticks,
             after_sleep=after_sleep,
-            step=SCROLL_CHUNK_TICKS,
+            step=0 if mapped else SCROLL_CHUNK_TICKS,
             step_sleep=SCROLL_CHUNK_SLEEP,
         )
 
@@ -119,7 +130,7 @@ class HomeInventory:
                 else:
                     baseline = None
                 continue
-            image = reference_frame(frame)
+            image = inventory_frame(frame)
             current = detect_active(image)
             other = detect_other(image) if current is None else None
             now = self.task.active_time()
@@ -136,6 +147,10 @@ class HomeInventory:
                 if select and current_y is not None:
                     # Only switch categories from a recognized backpack tab (including equipment tabs).
                     target = (187, y) if current_y != y else (x, 190)
+                    if mobile_backpack(image):
+                        mobile_tabs = MOBILE_EQUIP_TABS if tabs is EQUIP_TABS else MOBILE_TABS
+                        mx, my = mobile_tabs[target_id]
+                        target = (95, my) if current_y != y else (mx, 162)
                     if target != last_target or now >= next_click:
                         self.task.click(target[0] / 1920, target[1] / 1080, after_sleep=0.23)
                         last_target = target
@@ -200,21 +215,29 @@ class HomeInventory:
         for frame in self.task.loop(4, raise_if_time_out=False):
             if frame is None:
                 continue
-            image = reference_frame(frame)
+            image = inventory_frame(frame)
             if active_tab(image) != tab:
                 continue
+            # The selected border changes the detected row top by up to four
+            # pixels after the PlayCover grid is resampled.
+            tolerance = 4 if mobile_backpack(image) else 3
             current = next(
-                (c for c in grid(image, tab)[0] if c.items == cell.items and c.x == cell.x and abs(c.y - cell.y) <= 3),
+                (
+                    c
+                    for c in grid(image, tab)[0]
+                    if c.items == cell.items and c.x == cell.x and abs(c.y - cell.y) <= tolerance
+                ),
                 None,
             )
             if current is None:
                 continue
             if not current.selected(image):
-                self.task.click(current.x / 1920, (current.y + 47) / 1080, after_sleep=0.35)
+                self.task.click(*inventory_click_position(image, current), after_sleep=0.35)
                 continue
             key = cell.items[0]
             if len(cell.items) > 1:
-                title = item_name("".join(b.name for b in self.task.ocr(0.711, 0.317, 0.929, 0.373, frame=frame)))
+                region = (0.72, 0.313, 0.973, 0.378) if mobile_backpack(image) else (0.711, 0.317, 0.929, 0.373)
+                title = item_name("".join(b.name for b in self.task.ocr(*region, frame=frame)))
                 match = [
                     k
                     for k in cell.items
@@ -226,7 +249,8 @@ class HomeInventory:
                 if len(match) != 1:
                     continue
                 key = match[0]
-            (text,) = recognize(self.task, [reference_frame(frame)[211:244, 1367:1500]])
+            quantity = image[190:221, 1380:1520] if mobile_backpack(image) else image[211:244, 1367:1500]
+            (text,) = recognize(self.task, [quantity])
             if text.isdecimal() and int(text):
                 return key, int(text)
         raise HomeReadError(f"Unreadable item in backpack: {cell.items}")
@@ -328,14 +352,17 @@ class HomeInventory:
         for frame in self.task.loop(3, raise_if_time_out=False):
             if frame is None:
                 continue
-            image = reference_frame(frame)
+            image, mobile = particle_frame(frame)
             if not particle_popup_visible(image):
                 if backpack_visible(image):
                     return
             else:
                 now = self.task.active_time()
                 if now >= next_move:
-                    self.task.move_relative(PARTICLE_DISMISS_POS[0] / 1920, PARTICLE_DISMISS_POS[1] / 1080)
+                    if mobile:
+                        self.task.send_key("esc", after_sleep=0.2)
+                    else:
+                        self.task.move_relative(PARTICLE_DISMISS_POS[0] / 1920, PARTICLE_DISMISS_POS[1] / 1080)
                     next_move = now + 0.4
             self.task.sleep(0.05)
         raise HomeReadError("Elemental particles popup did not close")
@@ -358,13 +385,15 @@ class HomeInventory:
         baseline: MatLike | None = None
         stable_since = 0.0
         dismissed = False
+        touch = False
         last_stage = "no_frame"
         try:
-            for frame in self.task.loop(6, raise_if_time_out=False):
+            for frame in self.task.loop(6 + pointer_setup_budget(self.task, 2), raise_if_time_out=False):
                 if frame is None:
                     baseline = None
                     continue
-                image = reference_frame(frame)
+                image, mobile = particle_frame(frame)
+                touch = touch or mobile or mobile_backpack(image)
                 now = self.task.active_time()
                 left = particle_popup_left(image)
                 if left is None:
@@ -415,8 +444,13 @@ class HomeInventory:
             raise HomeReadError("Elemental particles popup did not become readable")
         finally:
             if not dismissed:
-                with suppress(Exception):
-                    self.task.move_relative(PARTICLE_DISMISS_POS[0] / 1920, PARTICLE_DISMISS_POS[1] / 1080)
+                if touch:
+                    # PlayCover has no hover dismissal. Recheck the popup before Esc.
+                    with suppress(HomeReadError):
+                        self._dismiss_particles_popup()
+                else:
+                    with suppress(Exception):
+                        self.task.move_relative(PARTICLE_DISMISS_POS[0] / 1920, PARTICLE_DISMISS_POS[1] / 1080)
 
     def _close_backpack(self) -> None:
         for frame in self.task.loop(5, raise_if_time_out=False):

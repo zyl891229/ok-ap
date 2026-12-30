@@ -24,6 +24,7 @@ from src.image.home_buildings import (
 )
 from src.image.stability import RegionSettle, changed_pixel_ratio, stability_sample
 from src.interaction.cloud_game import CloudInteraction
+from src.interaction.desktop import pointer_setup_budget
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +54,7 @@ class BuildingNavigator:
 
     def __init__(self, task: BaseGameTask):
         self.task = task
+        self._first_grid = None
 
     def find_queue_corner(self, frame, building: HomeBuilding | None = None) -> Box | None:
         """定位生产队列右上折角。指定建筑时只查对应布局，避免跨布局扩大搜索区。"""
@@ -173,7 +175,8 @@ class BuildingNavigator:
         settle: RegionSettle | None = None
         attempts = 0
         box = self.task.box_of_screen(*BUILDING_GRID)
-        for frame in self.task.loop(8, raise_if_time_out=False):
+        max_attempts = 3
+        for frame in self.task.loop(8 + pointer_setup_budget(self.task, max_attempts), raise_if_time_out=False):
             if not self.list_ready(frame):
                 if settle is not None:
                     settle.reset_baseline()
@@ -189,7 +192,7 @@ class BuildingNavigator:
             if before is not None:
                 if changed_pixel_ratio(before, sample) >= self.SCROLL_MOVED_MIN_RATIO:
                     return False
-                if bounced or attempts >= 3:
+                if bounced or attempts >= max_attempts:
                     return True
             else:
                 before = sample
@@ -207,6 +210,16 @@ class BuildingNavigator:
 
     def seek(self, current: int, target: int) -> None:
         """逐页确认位移。末页滚动距离可能被截断，回退时先找页首。"""
+        if target < current and self._first_grid is not None:
+            # Reversing a PlayCover stick against the top edge leaves momentum
+            # in the list. Reopen it and verify the same origin before replaying.
+            self.leave_list()
+            self.ensure_list()
+            region = self.task.box_of_screen(*BUILDING_GRID)
+            sample = stability_sample(region.crop_frame(self.list_frame()))
+            if changed_pixel_ratio(self._first_grid, sample) >= self.SCROLL_MOVED_MIN_RATIO:
+                raise WaitFailedException("Could not verify first building page")
+            current = 0
         if target < current:
             for _ in range(self.MAX_SCROLLS):
                 if self.scroll(down=False):
@@ -232,7 +245,9 @@ class BuildingNavigator:
         if not targets:
             return BuildingIndex(locations, visible, 0)
         self.ensure_list()
-        cloud = isinstance(getattr(getattr(self.task, "executor", None), "interaction", None), CloudInteraction)
+        interaction = getattr(getattr(self.task, "executor", None), "interaction", None)
+        cloud = isinstance(interaction, CloudInteraction)
+        mobile = IS_MACOS and getattr(interaction, "mapped_pointer_enabled", False) is True
         previous = None
         seen: defaultdict[HomeBuilding, list[tuple[float, float]]] = defaultdict(list)
         offset = 0
@@ -242,9 +257,15 @@ class BuildingNavigator:
                 break
             current_page = page
             frame = self.list_frame()
-            if cloud:
+            if page == 0 and mobile:
+                self._first_grid = stability_sample(self.task.box_of_screen(*BUILDING_GRID).crop_frame(frame)).copy()
+            if cloud or mobile:
                 if previous is not None:
-                    distance = building_scroll_distance(previous, frame)
+                    distance = (
+                        building_scroll_distance(previous, frame, mobile=True)
+                        if mobile
+                        else building_scroll_distance(previous, frame)
+                    )
                     if distance is None:
                         seen.clear()
                         offset = 0
@@ -255,7 +276,7 @@ class BuildingNavigator:
                 cards = self.cards(building, frame)
                 visible[building] = max(visible[building], len(cards))
                 for target in cards.values():
-                    if cloud:
+                    if cloud or mobile:
                         x, y = target.center()
                         y += offset
                         if any(abs(x - a) < 12 and abs(y - b) < 14 for a, b in seen[building]):

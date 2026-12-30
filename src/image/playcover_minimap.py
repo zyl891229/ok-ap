@@ -14,11 +14,30 @@ from src.image.team_portraits import valid_frame
 
 # Offsets are measured at each desktop template's source resolution.
 _MOBILE_FEATURES = {
+    "dialog_remember_check": (-36, 1, 1.25),
+    "dialog_remember_uncheck": (-36, 1, 1.25),
     "char_button": (-30, 24, 1.56),
     "mail_all_icon": (-168, -72, 1.25),
     "mail_button_claim_all": (-83, 67, 1.25),
+    "mail_claimed_popup": (-12, 42, 1.25),
+    "claim_popup": (-6, -34, 1.25),
+    "active_check": (-28, -33, 1.25),
+    "active_daily_check": (-13, 11, 1.25),
+    "active_weekly_check": (4, 8, 1.25),
+    "active_daily_exclamation_mark": (-8, 7, 1.25),
+    "active_weekly_exclamation_mark": (58, 7, 1.25),
+    "active_daily_claim_task": (80, 54, 1.25),
+    "active_weekly_claim_task": (80, 54, 1.25),
+    "big_month_card_check": (3, -51, 1.25),
+    "big_month_card_task_check": (29, -11, 1.25),
+    "big_month_card_reward_check": (-53, -11, 1.25),
+    "big_month_card_button_claim_all": (-22, -1, 1.25),
+    "big_month_card_levelup_popup": (-28, -24, 1.25),
+    "shop_check": (11, 7, 1.25),
     "commission_check": (27, -57, 1.25),
     "commission_daily_material_check": (-95, -36, 1.25),
+    "home_seed_manage": (155, -11, 1.25),
+    "home_seed_storage": (83, -126, 1.25),
     "home_kibo_manage": (-36, -34, 1.25),
     "home_building_manage": (6, -106, 1.25),
     "home_building_claim": (94, -89, 1.25),
@@ -44,6 +63,9 @@ def adjust_mobile_feature(name, feature):
     feature.x += round(dx * feature.scaling)
     feature.y += round(dy * feature.scaling)
     feature.mat = cv2.resize(feature.mat, None, fx=scale, fy=scale)
+    if name == "claim_popup":
+        # Exclude the translucent backdrop. Keep the same three bright diamonds and 0.97 threshold.
+        feature.mask = cv2.inRange(cv2.cvtColor(feature.mat, cv2.COLOR_BGR2GRAY), 195, 255)
     feature.template_cache.clear()
 
 

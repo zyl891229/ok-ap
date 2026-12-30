@@ -806,8 +806,14 @@ class BaseGameTask(AccountOverrideMixin, RuntimeMixin, UIMixin, MapMixin, Framew
             TimeoutError: 当 raise_if_time_out 为 True 且循环超时未中断时抛出。
             Exception: 当 raise_if_time_out 传入自定义异常且循环超时未中断时抛出。
         """
+        # Outer dispatch loops include many nested input sessions. Only the
+        # driver's keymap waits are excluded; frame deadlines stay unchanged.
+        device = None if yield_frame else getattr(getattr(self, "executor", None), "interaction", None)
+        setup = getattr(device, "input_setup_seconds", None)
         start_time = self.active_time()
-        while self.active_time() - start_time < time_out:
+        while self.active_time() - start_time < time_out + (
+            device.input_setup_seconds - setup if isinstance(setup, (int, float)) else 0
+        ):
             if session := vars(self).get("queue_context"):
                 session.check()
             if yield_frame:

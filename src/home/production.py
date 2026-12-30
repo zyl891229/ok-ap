@@ -8,6 +8,7 @@ from itertools import chain
 from cv2.typing import MatLike
 from ok import WaitFailedException
 from ok.feature.Box import Box
+from ok.util.os_support import IS_MACOS
 
 from src.data.feature_list import FeatureList
 from src.data.home_buildings import HomeBuilding
@@ -21,10 +22,14 @@ from src.image.home_recipes import (
     RECIPE_GRID,
     active_recipe_tab,
     active_recipe_tab_index,
+    book_offset,
+    book_point,
     find_recipe_cards,
     has_red_ingredient_count,
     matches_recipe_detail,
     material_choice_info,
+    material_frame,
+    material_point,
     material_slot_selected,
     recipe_tab_pos,
     visible_recipe_tabs,
@@ -33,8 +38,8 @@ from src.image.stability import RegionSettle, hamming_distance, perceptual_hash,
 from src.interaction.cloud_game import CloudInteraction, cloud_scroll_budget
 
 QUEUE_CAPACITY = 4
-IDLE_SLOT_BOX = (0.105, 0.510, 0.165, 0.866)
-QUEUE_CLAIM_BOX = (0.21, 0.49, 0.25, 0.90)
+IDLE_SLOT_BOX = (0.105, 0.510, 0.175 if IS_MACOS else 0.165, 0.866)
+QUEUE_CLAIM_BOX = (0.21, 0.49, 0.268 if IS_MACOS else 0.25, 0.90)
 QUALITY_SWITCH = (0.636, 0.483, 0.827, 0.546)
 UPGRADE_CHANCE = (0.758, 0.348, 0.877, 0.409)
 QUANTITY_ROW_Y = 0.762
@@ -193,10 +198,11 @@ def open_material_picker(panel, recipe, center):
     for frame in panel.task.loop(5, raise_if_time_out=False):
         if frame is None:
             continue
-        if material_choice_info(frame):
-            return frame
+        image = material_frame(frame)
+        if material_choice_info(image):
+            return image
         if panel.on_recipe(frame, recipe):
-            panel.task.click(x / 1920, y / 1080, after_sleep=0.4)
+            panel.task.click(*book_point(frame, x / 1920, y / 1080), after_sleep=0.4)
     raise HomeReadError("Cannot open the material picker")
 
 
@@ -206,14 +212,17 @@ def apply_material_choice(panel, recipe, x=None, *, valid=None):
     for frame in panel.task.loop(6, raise_if_time_out=False):
         if frame is None:
             continue
-        if material_choice_info(frame):
+        image = material_frame(frame)
+        if material_choice_info(image):
+            mobile = image is not frame
             if x is not None:
-                if valid is not None and not valid(frame, x):
+                if valid is not None and not valid(image, x):
                     continue
-                if not material_slot_selected(reference_frame(frame), x):
-                    panel.task.click(x / 1920, 420 / 1080, after_sleep=0.35)
+                if not material_slot_selected(reference_frame(image), x):
+                    panel.task.click(*material_point(x / 1920, 420 / 1080, mobile), after_sleep=0.35)
                     continue
-            panel.task.click(*(PICKER_CLOSE_POS if x is None else PICKER_USE_POS), after_sleep=0.4)
+            point = PICKER_CLOSE_POS if x is None else PICKER_USE_POS
+            panel.task.click(*material_point(*point, mobile), after_sleep=0.4)
             closing = True
         elif closing and panel.on_recipe(frame, recipe):
             return frame
@@ -264,6 +273,9 @@ class ProductionPanel:
 
     def _words(self, frame, region):
         h, w = frame.shape[:2]
+        dx, dy = book_offset(frame)
+        left, top, right, bottom = region
+        region = left + dx / 1920, top + dy / 1080, right + dx / 1920, bottom + dy / 1080
         return [
             (b.name, b.center()[0] / w, b.center()[1] / h) for b in self.task.ocr(*region, frame=frame, threshold=0.55)
         ]
@@ -374,7 +386,7 @@ class ProductionPanel:
                     if (selected := self._search_recipe_panel(current, recipe)) is not None:
                         return selected
                     break
-                self.task.click(*recipe_tab_pos(len(tabs), target), after_sleep=0.45)
+                self.task.click(*recipe_tab_pos(len(tabs), target, current), after_sleep=0.45)
             else:
                 label = RECIPE_TAB_LABELS.get(required_tab, str(required_tab))
                 raise RecipeNotFoundError(f"The required recipe tab could not be read: {label}")
@@ -400,7 +412,10 @@ class ProductionPanel:
     def _preview_seconds(self, frame, base_seconds: int) -> int | None:
         """开始生产按钮上方为加速时间，下方原时间必须与本批数量和配方对应。"""
         image = reference_frame(frame)
-        labels = recognize(self.task, [image[881:907, 1308:1472], image[907:928, 1308:1472]])
+        dx, dy = book_offset(image)
+        labels = recognize(
+            self.task, [image[y + dy : end + dy, 1308 + dx : 1472 + dx] for y, end in ((881, 907), (907, 928))]
+        )
         if len(labels) != 2:
             return None
         for pattern in self.task.lang.home_production.matchers_for_all_locales("batch_duration"):
@@ -474,7 +489,7 @@ class ProductionPanel:
                 x = 0.835  # plus
                 if limit - count > 12 and increments < 3:
                     hold = 0.85
-            if self.task.click(x, QUANTITY_ROW_Y, down_time=hold, after_sleep=0.20) is not False:
+            if self.task.click(*book_point(frame, x, QUANTITY_ROW_Y), down_time=hold, after_sleep=0.20) is not False:
                 if x == 0.858:
                     tried_max = True
                     requested_max_from = count
@@ -515,7 +530,7 @@ class ProductionPanel:
                 entered_from = None
                 # 点击后先等输入框完成聚焦并全选旧值，避免首个数字抢在焦点切换前被吞；
                 # 再结合回车后等待越过约 0.5s 的点击星光涟漪，避免残影拉低 OCR 置信度。
-                if self.task.click(0.765, QUANTITY_ROW_Y, after_sleep=0.15) is not False:
+                if self.task.click(*book_point(frame, 0.765, QUANTITY_ROW_Y), after_sleep=0.15) is not False:
                     typed = all(self.task.send_key(digit, after_sleep=0.05) is not False for digit in str(limit))
                     accepted = self.task.send_key("enter", after_sleep=0.5)
                     if typed and accepted is not False:
@@ -595,7 +610,7 @@ class ProductionPanel:
                     if not same_preview(current):
                         changed = True
                         continue
-                self.task.click(0.820, 0.839)
+                self.task.click(*book_point(current, 0.820, 0.839))
                 previous = None
                 retry_at = self.task.active_time() + 2
             if free_before is None:

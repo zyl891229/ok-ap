@@ -30,6 +30,16 @@ def paste(frame, name, x, y):
 
 
 class HomeIncubateTests(unittest.TestCase):
+    @patch("src.image.home_recipes.IS_MACOS", True)
+    def test_playcover_ordinary_and_marked_eggs_share_book_offset(self):
+        frame = cv2.imread(str(ROOT / "tests/fixtures/home_hatch/playcover_eggs.jpg"))
+        eggs = visible_eggs(frame)
+        self.assertEqual(len(eggs), 25)
+        self.assertEqual([e.special for e in eggs[:5]], [True, False, False, False, False])
+        self.assertTrue(special_egg_preview(frame))
+        self.assertEqual(scroll_position(frame), 0)
+        self.assertFalse(any(queue_slot_occupied(frame, i) for i in range(4)))
+
     @classmethod
     def setUpClass(cls):
         cls.features = FeatureSet(debug=False, coco_json="", **config["template_matching"])

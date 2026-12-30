@@ -175,3 +175,26 @@ def bag_end(frame, cards: tuple[SeedCard, ...]) -> bool:
     face = frame[908:918, x - 40 : x + 40, 1]
     bar = frame[1006:1029, x - 40 : x + 40, 1]
     return bool(face.mean() < 180 and bar.mean() > 140)
+
+
+def mobile_storage_frame(frame):
+    """Align the PlayCover seed tray and bottom inventory strip with the desktop recognizers."""
+    small = cv2.resize(frame[:, :, :3], (1536, 864), interpolation=cv2.INTER_AREA)
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    # The tray pitch is 155 instead of 156 after scaling. Keep each seed and its
+    # number strip together so the one-pixel grade markers are not resampled twice.
+    for index, (x, y) in enumerate(SLOTS):
+        sx, sy = x - 189 - index % 6, y - 154
+        image[y - 76 : y + 76, x - 76 : x + 76] = small[sy - 76 : sy + 76, sx - 76 : sx + 76]
+    image[708:, 192:1650] = small[487:859, :1458]
+    image[905:1035, 1650:1740] = small[684:814, 1395:1485]
+    return image
+
+
+def mobile_slot_point(index, *, remove=False):
+    x, y = SLOTS[index]
+    return ((x - 189 - index % 6 - (47 if remove else 0)) / 1536, (y - 154 - (38 if remove else 0)) / 864)
+
+
+def mobile_card_point(card):
+    return (card.x - 192) / 1536, (CARD_Y - 221) / 864

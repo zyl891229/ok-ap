@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 from ok import TaskDisabledException, WaitFailedException
+from ok.util.os_support import IS_MACOS
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList as F
@@ -96,6 +97,19 @@ class FarmHut:
 
     def __init__(self, task: BaseGameTask):
         self.task = task
+        self._mobile = False
+
+    def _slot_point(self, index, *, remove=False):
+        if self._mobile:
+            return hut.mobile_slot_point(index, remove=remove)
+        x, y = hut.SLOTS[index]
+        return (x - (47 if remove else 0)) / 1920, (y - (38 if remove else 0)) / 1080
+
+    def _card_point(self, card):
+        return hut.mobile_card_point(card) if self._mobile else (card.x / 1920, hut.CARD_Y / 1080)
+
+    def _add_point(self):
+        return (0.938, 0.862) if self._mobile else (0.884, 0.896)
 
     def _open(self) -> None:
         if not self.task.ui_ensure(page_home_seed_storage):
@@ -107,8 +121,14 @@ class FarmHut:
             if frame is None or task.is_loading_screen(frame):
                 yield None
                 continue
-            if task.find_one(F.home_seed_storage, frame=frame):
-                yield frame
+            if marker := task.find_one(F.home_seed_storage, frame=frame):
+                # The mobile header is right-aligned at 71.6% vs 67.2% on desktop.
+                self._mobile = (
+                    IS_MACOS
+                    and isinstance(getattr(marker, "x", None), (int, float))
+                    and marker.x > frame.shape[1] * 0.69
+                )
+                yield hut.mobile_storage_frame(frame) if self._mobile else frame
                 continue
             yield None
 
@@ -130,7 +150,7 @@ class FarmHut:
             else:
                 stable_since = None
             if enabled:
-                self.task.click(0.884, 0.896, after_sleep=0.6)
+                self.task.click(*self._add_point(), after_sleep=0.6)
 
     def read_slots(self) -> tuple[SeedStack | None, ...]:
         """入仓时等画面停稳，再对十二格批量识别一次。"""
@@ -314,9 +334,7 @@ class FarmHut:
                 continue
             dest = next(i for i, key in enumerate(goal) if key is not None and current[i] != key)
             source = current.index(goal[dest])
-            x1, y1 = hut.SLOTS[source]
-            x2, y2 = hut.SLOTS[dest]
-            self.task.long_press_drag((x1 / 1920, y1 / 1080), (x2 / 1920, y2 / 1080))
+            self.task.long_press_drag(self._slot_point(source), self._slot_point(dest))
             previous = None
             next_drag = self.task.active_time() + 0.6
         raise HomeReadError("Missing seed order result")
@@ -353,8 +371,7 @@ class FarmHut:
             gone_state = None
             now = self.task.active_time()
             if now >= next_click:
-                x, y = hut.SLOTS[occupied.index(item)]
-                self.task.click((x - 47) / 1920, (y - 38) / 1080)
+                self.task.click(*self._slot_point(occupied.index(item), remove=True))
                 next_click = self.task.active_time() + 0.5
         raise HomeReadError(f"Missing withdrawal result for seed {item}")
 
@@ -426,7 +443,7 @@ class FarmHut:
             if not middle.matches(image):
                 continue
             # 实机每格滚轮约移动 34 像素。保留至少一张完整卡的重叠，吞滚轮时原方向补发。
-            self.task.scroll_relative(middle.x / 1920, hut.CARD_Y / 1080, 30 * direction)
+            self.task.scroll_relative(*self._card_point(middle), 30 * direction)
             settle = RegionSettle(sample, self.task.active_time(), settle_seconds=0.08, min_wait=0.35)
 
     def _deposit(
@@ -513,8 +530,7 @@ class FarmHut:
                 base_slot = slot_count
                 base_bag = bag_count
                 top_peak = slot_count
-                x, y = hut.SLOTS[target_index]
-                self.task.long_press_drag((live_card.x / 1920, hut.CARD_Y / 1080), (x / 1920, y / 1080))
+                self.task.long_press_drag(self._card_point(live_card), self._slot_point(target_index))
                 sent_drag = True
                 retry_at = self.task.active_time() + 0.6
                 continue
@@ -568,8 +584,7 @@ class FarmHut:
             base_slot = slot_count
             base_bag = bag_count
             top_peak = slot_count
-            x, y = hut.SLOTS[target_index]
-            self.task.long_press_drag((live_card.x / 1920, hut.CARD_Y / 1080), (x / 1920, y / 1080))
+            self.task.long_press_drag(self._card_point(live_card), self._slot_point(target_index))
             retry_at = self.task.active_time() + 0.6
         raise HomeReadError(f"Missing deposit result for seed {item}")
 
@@ -645,7 +660,7 @@ class FarmHut:
                     baseline_slots = current
                     baseline_counts = {k: live_counts.get(k, 0) for k in amounts}
                     top_peak = baseline_counts.copy()
-                    self.task.click(0.884, 0.896)
+                    self.task.click(*self._add_point())
                     clicked = True
                     retry_at = self.task.active_time() + 0.6
                 continue
@@ -695,6 +710,6 @@ class FarmHut:
                 baseline_slots = current
                 baseline_counts = {k: live_counts.get(k, 0) for k in amounts}
                 top_peak = baseline_counts.copy()
-                self.task.click(0.884, 0.896)
+                self.task.click(*self._add_point())
                 retry_at = self.task.active_time() + 0.6
         raise HomeReadError("Missing seed refill result")

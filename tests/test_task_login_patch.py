@@ -14,8 +14,8 @@ from ok import FinishedException, TaskDisabledException, TriggerTask, WaitFailed
 from ok.core import start_controller
 from ok.feature.FeatureSet import FeatureSet
 from ok.task.TaskExecutor import TaskExecutor
+from ok.util.os_support import IS_WINDOWS
 
-from cloud.launcher import WindowChoiceApp
 from cloud.route import SuperQueueTask as CloudSuperQueueTask
 from cloud.window_route import SuperQueueTask as WindowSuperQueueTask
 from src.config import config
@@ -539,7 +539,10 @@ class TestTaskLoginPatch(unittest.TestCase):
         self.assertTrue(host.exit_after_task)
         self.assertEqual(ex.onetime_task_queue, [host])
 
+    @unittest.skipUnless(IS_WINDOWS, "WindowChoiceApp uses the Win32 launcher")
     def test_headless_cli_start_runs_numeric_super_queue_and_exits_nonzero_on_failure(self):
+        from cloud.launcher import WindowChoiceApp
+
         controller, host = self._scheduled_queue()
         ex = host.executor
         others = [self._build_task(_CustomOnetimeTask, ex) for _ in range(8)]

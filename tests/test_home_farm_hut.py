@@ -555,6 +555,32 @@ def fixture(name, x, y):
 
 
 class SeedImageTest(unittest.TestCase):
+    def test_playcover_tray_and_bag_use_distinct_origins(self):
+        frame = cv2.imread(str(ROOT / "tests/fixtures/home_farm_hut/playcover_storage.webp"))
+        image = hut.mobile_storage_frame(frame)
+        self.assertEqual(
+            hut.slot_items(image),
+            (
+                310026,
+                310031,
+                310036,
+                310046,
+                310902,
+                310001,
+                310006,
+                310011,
+                310016,
+                310021,
+                310901,
+                311909,
+            ),
+        )
+        cards = hut.bag_cards(image)
+        self.assertEqual([c.item_id for c in cards], [310027, 310028, 310032, 310033, 310039, 311910])
+        self.assertTrue(hut.add_enabled(image))
+        self.assertAlmostEqual(hut.mobile_slot_point(0)[0] * 640, 158, delta=1)
+        self.assertAlmostEqual(hut.mobile_card_point(cards[0])[0] * 640, 62, delta=1)
+
     def test_bright_materials_background_does_not_hide_last_row_or_prompt_extra_wheels(self):
         image = fixture("bright_inventory_end", 245, 642)
         for size in ((1920, 1080), (1280, 720), (2560, 1440)):

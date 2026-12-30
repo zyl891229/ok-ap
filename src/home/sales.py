@@ -5,6 +5,8 @@ from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
 
+from ok.util.os_support import IS_MACOS
+
 from src.account.store import account_key
 from src.data.home_orders import BACKPACK_ITEMS, SALE_PRICES, MarketEvent
 from src.data.page import page_claim_popup, page_home, page_home_order, page_main, page_menu
@@ -13,6 +15,7 @@ from src.home.reading import HomeReadError, item_name, recognize
 from src.image import home_sales as view
 from src.image.home_items import reference_frame
 from src.image.stability import RegionSettle
+from src.interaction.desktop import GameInteraction
 
 # 国服和日服的 HOME_EXCHANGE_SELL_LIMIT。卡片单价最多五位，末单溢出不足一件。
 WEEKLY_LIMIT = 10_000_000
@@ -235,7 +238,7 @@ class HomeSales:
                     market.remember_event(account, day, current)
                     event = current
                 if now >= next_input:
-                    task.click(1814 / 1920, 186 / 1080)
+                    task.click(*view.journal_close_pos(image))
                     next_input = task.active_time() + 0.6
                 continue
             observed = None
@@ -248,16 +251,19 @@ class HomeSales:
                         self.opened = True
                         return event
                     if now >= next_input:
-                        task.click(93 / 1920, 814 / 1080)
+                        task.click(*view.journal_open_pos(image))
                         next_input = task.active_time() + 1
                 continue
             settled = None
             if entered or now < next_input:
                 continue
+            mobile = IS_MACOS and isinstance(
+                getattr(getattr(task, "executor", None), "interaction", None), GameInteraction
+            )
             if task._ui_page_appear_in_frame(page_home_order, frame):
-                task.click(91 / 1920, 950 / 1080)
+                task.click(*((0.057, 0.856) if mobile else (91 / 1920, 950 / 1080)))
             elif task._ui_page_appear_in_frame(page_home, frame):
-                task.click(270 / 1920, 860 / 1080)
+                task.click(*((0.18, 0.744) if mobile else (270 / 1920, 860 / 1080)))
             # 背包盘点后停在菜单。路由的 parent 指针仅在 ui_goto 内有效。
             elif any(task._ui_page_appear_in_frame(page, frame) for page in (page_menu, page_main)):
                 if not task.ui_ensure(page_home):
@@ -398,7 +404,7 @@ class HomeSales:
                 candidates = (offer.item,) if offer else remaining
                 found = next(((k, c) for c in cards for k in candidates if c.matches(image, k, verify=True)), None)
             if quantities and mode != custom:
-                task.click((1197 if custom else 1067) / 1920, 220 / 1080)
+                task.click(*view.mode_pos(image, custom))
                 next_input = task.active_time() + 0.5
                 continue
             if not cards:

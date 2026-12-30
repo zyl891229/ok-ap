@@ -4,6 +4,7 @@ import logging
 
 import cv2
 from ok import Box, WaitFailedException
+from ok.util.os_support import IS_MACOS
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
@@ -19,6 +20,7 @@ from src.image.button_detector import ButtonThresholds
 from src.image.frame_processes import isolate_by_hsv_ranges, make_hsv_isolator
 from src.image.hsv_config import HSVRange
 from src.image.stability import hamming_distance, perceptual_hash
+from src.interaction.desktop import GameInteraction
 
 MAIL_WHITE = make_hsv_isolator(HSVRange.WHITE, invert=False)
 
@@ -79,12 +81,24 @@ class ClaimDailyTask(BaseGameTask):
         self.default_config.update(self.sub_task_default_config)
         self.config_description.update(self.sub_task_config_description)
 
+    def _playcover_layout(self) -> bool:
+        interaction = getattr(getattr(self, "executor", None), "interaction", None)
+        return IS_MACOS and isinstance(interaction, GameInteraction)
+
+    def _claim_box(self, bounds, *, mobile=None, anchor=(0.5, 0.5)) -> Box:
+        """PlayCover scales ordinary panels by 125% around their alignment point."""
+        if self._playcover_layout():
+            if mobile is None:
+                mobile = tuple(origin + (edge - origin) * 1.25 for edge, origin in zip(bounds, anchor * 2, strict=True))
+            bounds = mobile
+        return self.box_of_screen(*bounds)
+
     def _is_empty_mailbox(self, frame) -> bool:
         # 空列表中间有灰色信封和提示，底部整行是浅色空白。仅按钮缺失也可能是加载中。
         if not self.find_one(FeatureList.mail_all_icon, frame=frame, mask_function=MAIL_WHITE):
             return False
-        hint = self.box_of_screen(0.25, 0.45, 0.38, 0.52).crop_frame(frame)
-        footer = self.box_of_screen(0.21, 0.74, 0.42, 0.78).crop_frame(frame)
+        hint = self._claim_box((0.25, 0.45, 0.38, 0.52)).crop_frame(frame)
+        footer = self._claim_box((0.21, 0.74, 0.42, 0.78)).crop_frame(frame)
         hint_ink_ratio = (cv2.cvtColor(hint, cv2.COLOR_BGR2GRAY) < 170).mean()
         footer_light_ratio = (cv2.cvtColor(footer, cv2.COLOR_BGR2GRAY) > 190).mean()
         return bool(0.01 < hint_ink_ratio < 0.3 and footer_light_ratio > 0.98)
@@ -104,7 +118,17 @@ class ClaimDailyTask(BaseGameTask):
                 if end_flag:
                     break
                 self.click(box)
-                self.sleep(1)
+                if self._playcover_layout():
+                    # PlayCover's confirmation can disappear before the original one-second delay expires.
+                    deadline = self.active_time() + 1
+                    for feedback in self.loop(1, raise_if_time_out=False):
+                        if feedback is not None and self.find_one(FeatureList.mail_claimed_popup, frame=feedback):
+                            end_flag = True
+                            break
+                    if (remaining := deadline - self.active_time()) > 0:
+                        self.sleep(remaining)
+                else:
+                    self.sleep(1)
                 continue
             if self._is_empty_mailbox(frame):
                 return
@@ -129,7 +153,7 @@ class ClaimDailyTask(BaseGameTask):
                 if self.find_one(FeatureList.mail_button_claim_all, frame=frame, mask_function=MAIL_WHITE):
                     if end_flag:
                         break
-                    self.click(self.box_of_screen(0.2401, 0.7546, 0.2484, 0.7750))
+                    self.click(self._claim_box((0.2401, 0.7546, 0.2484, 0.7750)))
                     self.sleep(0.1)
                     continue
                 if self._is_empty_mailbox(frame):
@@ -198,7 +222,7 @@ class ClaimDailyTask(BaseGameTask):
             return
 
         card_box = self.box_of_screen(*SHOP_DAILY_CARD_BOX)
-        confirm_box = self.box_of_screen(*SHOP_DAILY_CONFIRM_BOX)
+        confirm_box = self._claim_box(SHOP_DAILY_CONFIRM_BOX)
         timeout = WaitFailedException("Timed out returning to page_shop or page_main after shop claim")
         opened = claimed = False
         retry_at = confirm_at = 0.0
@@ -249,6 +273,19 @@ class ClaimDailyTask(BaseGameTask):
                 self.send_key("esc")
                 retry_at = now + 1.5
 
+    def _active_tab_selected(self, tab, frame) -> bool:
+        if self.find_one(tab, frame=frame, mask_function=make_hsv_isolator(HSVRange.WHITE, invert=True)):
+            return True
+        if not self._playcover_layout() or not self._ui_page_appear_in_frame(page_active, frame):
+            return False
+        # PlayCover's keymap notification covers the inside ends of both tabs.
+        # Match the same rounded end on the unobstructed outside of the selected tab.
+        bounds = (0.33, 0.043, 0.362, 0.085) if tab == FeatureList.active_daily_check else (0.64, 0.03, 0.67, 0.085)
+        feature = self.executor.feature_set.get_feature_by_name(frame, tab)
+        if feature is None:
+            return False
+        return bool(self.find_one(tab, frame=frame, template=cv2.flip(feature.mat, 1), box=self.box_of_screen(*bounds)))
+
     def claim_active(self):
         if not self.ui_ensure(page_active):
             return
@@ -273,17 +310,18 @@ class ClaimDailyTask(BaseGameTask):
                     continue
                 if self.handle_claim_popup(frame):
                     idle = None
-                elif not self.find_one(tab, frame=frame, mask_function=make_hsv_isolator(HSVRange.WHITE, invert=True)):
+                elif not self._active_tab_selected(tab, frame):
                     idle = None
                     if self._ui_page_appear_in_frame(page_active, frame):
-                        self.click(self.box_of_screen(*bounds))
+                        self.click(self._claim_box(bounds, anchor=(0.5, 0)))
                 elif box := self.find_one(
-                    task, frame=frame, box=self.box_of_screen(0.89, 0.14, 0.92, 0.83)
+                    task, frame=frame, box=self._claim_box((0.89, 0.14, 0.92, 0.83), mobile=(0.94, 0.18, 0.97, 0.83))
                 ) or self.find_one(
                     mark,
                     frame=frame,
                     mask_function=active_exclamation_mark_mask,
-                    box=self.box_of_screen(0.4224, 0.8843, 0.8802, 0.9148),
+                    # Keep the search above the chest locks, which resemble the small marker.
+                    box=self._claim_box((0.4224, 0.8843, 0.8802, 0.9148), mobile=(0.33, 0.855, 0.92, 0.894)),
                 ):
                     idle = None
                     self.click(box)
@@ -320,10 +358,10 @@ class ClaimDailyTask(BaseGameTask):
                 elif self.find_one(FeatureList.big_month_card_levelup_popup, frame=frame):
                     idle = None
                     self.click(self.safe_box)
-                elif not self.find_one(tab, frame=frame, box=self.box_of_screen(*check_box)):
+                elif not self.find_one(tab, frame=frame, box=self._claim_box(check_box, anchor=(0.5, 1))):
                     idle = None
                     if self._ui_page_appear_in_frame(page_big_month_card, frame):
-                        self.click(self.box_of_screen(*target))
+                        self.click(self._claim_box(target, anchor=(0.5, 1)))
                 elif (
                     box := self.find_one(
                         FeatureList.big_month_card_button_claim_all,

@@ -8,7 +8,13 @@ from src.home.production import (
 )
 from src.home.reading import HomeReadError
 from src.image.home_items import detail_area, item_score, reference_frame
-from src.image.home_recipes import ingredient_grade, material_choice_info, product_grade
+from src.image.home_recipes import (
+    book_detail_area,
+    ingredient_grade,
+    material_choice_info,
+    material_frame,
+    product_grade,
+)
 from src.image.stability import hamming_distance, perceptual_hash
 
 MATERIAL_CENTERS = ((1298, 361), (1349, 466), (1492, 495), (1612, 484))
@@ -31,7 +37,7 @@ class Workshop:
 
     @staticmethod
     def _wood_matches(frame, item):
-        return item_score(detail_area(frame, (1298, 361, 66)), BACKPACK_ITEMS[item].icon) > 0.65
+        return item_score(book_detail_area(frame, (1298, 361, 66)), BACKPACK_ITEMS[item].icon) > 0.65
 
     def _choose_wood(self, frame, recipe, target):
         if self._wood_matches(frame, target):
@@ -48,6 +54,7 @@ class Workshop:
 
         baseline = icons(first)
         for frame in self.task.loop(5, raise_if_time_out=False):
+            frame = material_frame(frame)
             if frame is None or not material_choice_info(frame):
                 continue
             if hamming_distance(baseline, icons(frame)) > 3:
@@ -119,7 +126,7 @@ class Workshop:
             if grade:
                 return product_grade(current) == grade
             return all(
-                item_score(detail_area(current, (*MATERIAL_CENTERS[i], 66)), BACKPACK_ITEMS[key].icon) > 0.65
+                item_score(book_detail_area(current, (*MATERIAL_CENTERS[i], 66)), BACKPACK_ITEMS[key].icon) > 0.65
                 for i, key in enumerate(flexible)
             )
 

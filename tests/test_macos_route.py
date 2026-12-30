@@ -58,7 +58,7 @@ class MacRouteTest(unittest.TestCase):
         self.window = Window(1, 22, "demo.app", "AzurPromilia", "AzurPromilia", "Test", (0, 0, 800, 478))
         self.api.windows.return_value = [self.window]
         self.api.foreground.return_value = False
-        self.api.frame.return_value = np.zeros((478, 800, 3), np.uint8)
+        self.api.window_stream.return_value.read.return_value = np.zeros((478, 800, 3), np.uint8)
         self.enterContext(patch("ok.device.macos.native_api", return_value=self.api))
         self.profile = Mock()
 
@@ -418,8 +418,9 @@ class ProfileRoundtripTest(unittest.TestCase):
                 patch("ok.device.macos.mapping_session", side_effect=lambda *args: mapping_session(*args, folder=root)),
                 patch("ok.device.macos.time.sleep"),
                 self.assertRaises(ShinyAlert),
+                TaskExecutor._input_session(executor, task),
             ):
-                TaskExecutor._run_with_input(executor, task)
+                task.run()
             self.assertFalse(device.has_held_inputs)
             self.assertEqual(keymap.read_bytes(), empty)
             self.assertEqual(

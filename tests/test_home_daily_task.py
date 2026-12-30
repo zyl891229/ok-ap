@@ -325,6 +325,9 @@ class TestHomeHarvest(unittest.TestCase):
     def setUpClass(cls):
         # ty: ignore[invalid-argument-type]  ok-script 3.0.36 FeatureSet.__init__ 漏标 str | None
         cls.templates = FeatureSet(debug=False, coco_json=None, **config["template_matching"])
+        # Mask source pixels in the captured desktop layout, independent of the runtime platform.
+        desktop = dict(config["template_matching"], feature_processor=None)
+        cls.desktop_templates = FeatureSet(debug=False, coco_json=None, **desktop)
         cls.popup = _imread(SCREENSHOTS / "screenshot_20261127_225433.png")
         cls.harvest = _imread(SCREENSHOTS / "screenshot_20260920_180007.png")
         cls.home = _imread(SCREENSHOTS / "screenshot_20261127_220754.png")
@@ -550,7 +553,7 @@ class TestHomeHarvest(unittest.TestCase):
 
     def test_harvest_medal_without_a_close_button_does_not_dismiss(self):
         frame = self.harvest.copy()
-        cross = self.templates.get_box_by_name(frame, FeatureList.home_claim_cross)
+        cross = self.desktop_templates.get_box_by_name(frame, FeatureList.home_claim_cross)
         frame[cross.y : cross.y + cross.height, cross.x : cross.x + cross.width] = 0
         self.claim_frames(frame).click.assert_not_called()
 
@@ -561,7 +564,7 @@ class TestHomeHarvest(unittest.TestCase):
 
     def test_levelup_already_open_over_harvest_at_start(self):
         frame = self.popup.copy()
-        cross = self.templates.get_box_by_name(frame, FeatureList.home_claim_cross)
+        cross = self.desktop_templates.get_box_by_name(frame, FeatureList.home_claim_cross)
         region = np.s_[cross.y : cross.y + cross.height, cross.x : cross.x + cross.width]
         frame[region] = self.harvest[region]
         task = self.claim_frames(frame, self.harvest)
@@ -585,7 +588,7 @@ class TestHomeHarvest(unittest.TestCase):
     def test_idle_home_finishes_without_waiting_for_a_levelup(self):
         idle_home = self.home.copy()
         for name in (FeatureList.home_building_claim, FeatureList.home_ranch_claim):
-            box = self.templates.get_box_by_name(idle_home, name)
+            box = self.desktop_templates.get_box_by_name(idle_home, name)
             idle_home[box.y : box.y + box.height, box.x : box.x + box.width] = 0
         # The last frame would trigger a claim if the idle home had not finished.
         task = self.claim_frames(idle_home, idle_home, idle_home, self.home)
@@ -660,7 +663,7 @@ class TestHomeHarvest(unittest.TestCase):
 
     def test_single_claim_spot_ignores_persisting_badge_and_finishes(self):
         ranch_only = self.home.copy()
-        building = self.templates.get_box_by_name(ranch_only, FeatureList.home_building_claim)
+        building = self.desktop_templates.get_box_by_name(ranch_only, FeatureList.home_building_claim)
         ranch_only[building.y : building.y + building.height, building.x : building.x + building.width] = 0
         task = self.claim_frames(
             ranch_only,

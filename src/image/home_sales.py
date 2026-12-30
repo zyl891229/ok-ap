@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 import cv2
 import numpy as np
+from ok.util.os_support import IS_MACOS
 
 from src.data.home_orders import BACKPACK_ITEMS, MARKET_EVENTS, MARKET_ICONS, SALE_PRICES, MarketEvent
 from src.image.home_items import detail_area, item_grade, item_score
@@ -26,16 +27,29 @@ def shipping_report(image) -> bool:
     return True
 
 
+_MOBILE_TAGS = (740, 912, 1083)
+_MOBILE_MODES = (1025, 1170)
+
+
+def _mobile_journal(image):
+    return IS_MACOS and all(_green(image[327:378, x + 43 : x + 79]) >= 0.06 for x in _MOBILE_TAGS)
+
+
+def journal_close_pos(image):
+    return (1829 / 1920, 99 / 1080) if _mobile_journal(image) else (1814 / 1920, 186 / 1080)
+
+
 def journal_event(image) -> MarketEvent | None:
     """只读今日原料栏。下方的明日预告也可能同时包含另一个事件的全部名字。"""
     if np.mean(image[370:475, 720:1130, 1] > 165) < 0.55:
         return None
     # 每个圆形标签的右上角均有绿箭头，三格必须同时匹配到表内同一组标签。
     tags = set()
-    for x in (783, 921, 1058):
-        if _green(image[370:409, x + 35 : x + 63]) < 0.06:
+    mobile = _mobile_journal(image)
+    for x in _MOBILE_TAGS if mobile else (783, 921, 1058):
+        if not mobile and _green(image[370:409, x + 35 : x + 63]) < 0.06:
             return None
-        area = detail_area(image, (x, 419, 86))
+        area = detail_area(image, (x, 389, 108) if mobile else (x, 419, 86))
         scores = sorted(((item_score(area, path), tag) for tag, path in MARKET_ICONS.items()), reverse=True)
         (best, key), (second, _) = scores[:2]
         if best < 0.60 or best - second < 0.08:
@@ -44,12 +58,27 @@ def journal_event(image) -> MarketEvent | None:
     return next((event for event in MARKET_EVENTS.values() if event.tags == tags), None)
 
 
+def _mobile_sale(image):
+    return IS_MACOS and any(_green(image[203:229, x - 15 : x + 15]) > 0.08 for x in _MOBILE_MODES)
+
+
+def journal_open_pos(image):
+    return (116 / 1920, 735 / 1080) if _mobile_sale(image) else (93 / 1920, 814 / 1080)
+
+
+def mode_pos(image, custom):
+    if _mobile_sale(image):
+        return _MOBILE_MODES[int(custom)] / 1920, 216 / 1080
+    return (1197 if custom else 1067) / 1920, 220 / 1080
+
+
 def sale_mode(image) -> bool | None:
     """定量为 True，最大为 False。缺少模式勾选、背包栏或出售按钮时不操作。"""
     b, g, r = image[864:887, 1630:1760].mean(axis=(0, 1))
     if not (r > 224 and g > 180 and r - b > 92 and image[201:236, 825:1035, 1].mean() > 173):
         return None
-    maximum, custom = (_green(image[207:233, x - 15 : x + 15]) > 0.08 for x in (1067, 1199))
+    columns, y = (_MOBILE_MODES, 216) if _mobile_sale(image) else ((1067, 1199), 220)
+    maximum, custom = (_green(image[y - 13 : y + 13, x - 15 : x + 15]) > 0.08 for x in columns)
     return custom if custom != maximum else None
 
 

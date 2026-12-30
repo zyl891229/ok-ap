@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 from cv2.typing import MatLike
 from ok.feature.Box import Box
+from ok.util.os_support import IS_MACOS
 
 from src.data.home_buildings import ITEM_DIR, HomeBuilding
 from src.data.home_orders import BACKPACK_ITEMS, CRAFTS_BY_BUILDING, ITEM_RECIPES
@@ -39,10 +40,32 @@ def recipe_tab_columns(tab_count: int) -> tuple[int, ...]:
     return tuple(round(center + (index - (tab_count - 1) / 2) * _RECIPE_TAB_STEP) for index in range(tab_count))
 
 
-def recipe_tab_pos(tab_count: int, index: int) -> tuple[float, float]:
+def recipe_tab_pos(tab_count: int, index: int, frame=None) -> tuple[float, float]:
     """Return normalized ``(x, y)`` click coordinates for slot ``index`` in a ``tab_count``-tab bar."""
     columns = recipe_tab_columns(tab_count)
-    return columns[index] / 1920, RECIPE_TAB_Y / 1080
+    return book_point(frame, columns[index] / 1920, RECIPE_TAB_Y / 1080)
+
+
+def book_offset(frame):
+    """PlayCover moves the open recipe book, including the queue and right-hand controls."""
+    if IS_MACOS and isinstance(frame, np.ndarray) and frame.ndim == 3 and frame.shape[0] >= 360:
+        # Confirm a dark top edge immediately above the cream paper, absent at this height on desktop.
+        edge = crop(frame, 0.29, 148 / 1080, 0.60, 154 / 1080)
+        paper = crop(frame, 0.29, 158 / 1080, 0.60, 164 / 1080)
+        if np.median(edge[:, :, 1]) < 190 <= np.median(paper[:, :, 1]):
+            return 36, 11
+    return 0, 0
+
+
+def book_point(frame, x, y):
+    dx, dy = book_offset(frame)
+    return x + dx / 1920, y + dy / 1080
+
+
+def book_detail_area(frame, placement):
+    x, y, side = placement
+    dx, dy = book_offset(frame)
+    return detail_area(frame, (x + dx, y + dy, side))
 
 
 def _tab_slot_metrics(
@@ -94,7 +117,8 @@ def _tab_bar_band(frame: MatLike | None) -> tuple[np.ndarray, np.ndarray, float]
         return None
     ref = reference_frame(frame)
     top, bottom, left, right = _RECIPE_TAB_BAND
-    band = ref[top:bottom, left:right]
+    dx, dy = book_offset(ref)
+    band = ref[top + dy : bottom + dy, left + dx : right + dx]
     band_gray = cv2.cvtColor(band, cv2.COLOR_BGR2GRAY)
     band_hsv = cv2.cvtColor(band, cv2.COLOR_BGR2HSV)
     # Require the light cream header paper directly above the tab icons so blank/dark frames return None.
@@ -178,11 +202,25 @@ def find_recipe_cards(frame, recipe: HomeRecipe, building: HomeBuilding):
     if not icon or building not in recipe.buildings:
         return []
     compact = building.compact_cards
+    height = frame.shape[0]
+    dx, dy = book_offset(frame)
+    # The PlayCover compact grid also renders enlarged item art. Keep the
+    # desktop match first and verify every selection against the detail pane.
+    sizes = (78, 92) if compact and (dx or dy) else (78 if compact else 116,)
+    for size in sizes:
+        side = round(size * height / 1080)
+        if cards := _match_cards(frame, building, icon, side, dx, dy):
+            return cards
+    return []
+
+
+def _match_cards(frame, building, icon, side, dx, dy):
     height, width = frame.shape[:2]
     left, top, right, bottom = RECIPE_GRID
-    side = round((78 if compact else 116) * height / 1080)
     # Include transparent edges of icons in the first row under the tab bar.
-    x, y = round(width * left), round(height * (0.225 if building.has_recipe_tabs else top)) - side // 8
+    left, right = left + dx / 1920, right + dx / 1920
+    top, bottom = (0.225 if building.has_recipe_tabs else top) + dy / 1080, bottom + dy / 1080
+    x, y = round(width * left), round(height * top) - side // 8
     area = frame[y : round(height * bottom), x : round(width * right)]
     if side < 1 or min(area.shape[:2]) < side:
         return []
@@ -192,7 +230,7 @@ def find_recipe_cards(frame, recipe: HomeRecipe, building: HomeBuilding):
     if building is HomeBuilding.RESONANCE:
         np.maximum(scores, _card_scores(gray, icon, side, ignore_center=True), out=scores)
     texture, mask = item_template(icon, side)
-    threshold = 0.56 if compact else 0.70
+    threshold = 0.56 if building.compact_cards else 0.70
     cards = []
     for _ in range(8):
         _, score, _, (u, v) = cv2.minMaxLoc(scores)
@@ -214,7 +252,7 @@ def _distinguish_ingredients(frame, expected: HomeRecipe, other: HomeRecipe):
         name, rival = slot.icon, other_slot.icon
         if not name or not rival or name == rival:
             continue
-        area = detail_area(frame, placement)
+        area = book_detail_area(frame, placement)
         score = item_score(area, ITEM_DIR / name)
         if score < 0.70 or score < item_score(area, ITEM_DIR / rival) + 0.03:
             return False
@@ -227,7 +265,7 @@ def matches_recipe_detail(frame, expected: HomeRecipe, building: HomeBuilding) -
     icon = _recipe_icon(expected)
     if not icon or expected not in choices:
         return False
-    detail = detail_area(frame, _DETAIL)
+    detail = book_detail_area(frame, _DETAIL)
     score = item_score(detail, icon)
     if score < 0.70:
         return False
@@ -268,6 +306,21 @@ def material_choice_info(frame):
     return icons[0] if len(icons) == 1 else None
 
 
+def material_frame(frame):
+    """Normalize the centered 125% PlayCover dialog only after the original panel check passes."""
+    if not IS_MACOS or not isinstance(frame, np.ndarray) or frame.ndim != 3:
+        return frame
+    if _level(frame, 0.775, 0.691) < 95:
+        return frame
+    image = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    image[108:972, 192:1728] = cv2.resize(frame[:, :, :3], (1536, 864), interpolation=cv2.INTER_AREA)
+    return image if material_choice_info(image) else frame
+
+
+def material_point(x, y, mobile):
+    return (0.5 + (x - 0.5) * 1.25, 0.5 + (y - 0.5) * 1.25) if mobile else (x, y)
+
+
 def material_slot_selected(frame, x: int) -> bool:
     """Check the gold top border of the requested slot on a 1920×1080 picker frame."""
     # Golden ingredients (notably new moon potatoes) can fill the width of
@@ -279,11 +332,14 @@ def material_slot_selected(frame, x: int) -> bool:
 
 
 def product_grade(frame) -> int:
-    return item_grade(frame, 1568, 374, 19.4)
+    dx, dy = book_offset(frame)
+    return item_grade(frame, 1568 + dx, 374 + dy, 19.4)
 
 
 def ingredient_grade(frame, index: int) -> int:
-    return item_grade(frame, *_INGREDIENT_STARS[index], 9.3)
+    x, y = _INGREDIENT_STARS[index]
+    dx, dy = book_offset(frame)
+    return item_grade(frame, x + dx, y + dy, 9.3)
 
 
 def has_red_digits(frame: MatLike, number: MatLike) -> bool:
@@ -307,5 +363,6 @@ def has_red_digits(frame: MatLike, number: MatLike) -> bool:
 
 def has_red_ingredient_count(frame):
     return any(
-        has_red_digits(frame, crop(frame, x - 0.035, y - 0.012, x + 0.035, y + 0.012)) for x, y in INGREDIENT_COUNTS
+        has_red_digits(frame, crop(frame, x - 0.035, y - 0.012, x + 0.035, y + 0.012))
+        for x, y in (book_point(frame, *point) for point in INGREDIENT_COUNTS)
     )
