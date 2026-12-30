@@ -123,7 +123,9 @@ class Page:
         return issues
 
     @classmethod
-    def init_connection(cls, destination: Page | str) -> None:
+    def init_connection(
+        cls, destination: Page | str, overrides: dict[Page, dict[Page, PageAction]] | None = None
+    ) -> None:
         """初始化页面间的 BFS 寻路连接。
 
         从目标页面开始反向广度优先搜索，为所有可达页面建立
@@ -131,6 +133,7 @@ class Page:
 
         Args:
             destination: 目标页面实例或页面名称。
+            overrides: 本次导航使用的平台专用出边。
         """
         dest_page = cls.get(destination)
         cls.clear_connection()
@@ -143,7 +146,7 @@ class Page:
             for page in cls.all_pages.values():
                 if page in visited:
                     continue
-                if current in page.links:
+                if current in (overrides.get(page, page.links) if overrides else page.links):
                     page.parent = current
                     visited.add(page)
                     queue.append(page)

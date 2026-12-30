@@ -1,6 +1,7 @@
 """Claim completed hatches and handle raid overlays."""
 
 from ok import WaitFailedException
+from ok.util.os_support import IS_MACOS
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
@@ -78,13 +79,15 @@ class HatchCollector:
     def _queue_settled(self, frame) -> bool:
         """队列折角到达稳态纵坐标后才视为就绪，避免滑入动画期间错判空位或锁偏篮子位置。"""
         corner = self.nav.find_queue_corner(frame, self.building)
+        if IS_MACOS and corner is not None and corner.x / frame.shape[1] > 0.25:
+            return abs(corner.y / frame.shape[0] - 0.666) <= self.QUEUE_CORNER_TOLERANCE
         return (
             corner is not None and abs(corner.y / frame.shape[0] - self.QUEUE_CORNER_Y) <= self.QUEUE_CORNER_TOLERANCE
         )
 
     def process_building(self) -> None:
         """逐帧处理领取结果和整列篮子，直到队列稳定且没有可领取项。"""
-        area = self.task.box_of_screen(0.21, 0.49, 0.25, 0.90)
+        area = self.task.box_of_screen(0.21, 0.49, 0.268 if IS_MACOS else 0.25, 0.90)
         self.claimed = 0
         empty_since = None
         last_empty = 0.0

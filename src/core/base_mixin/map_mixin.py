@@ -4,6 +4,7 @@ import math
 import unicodedata
 from contextlib import contextmanager, suppress
 from difflib import SequenceMatcher
+from functools import wraps
 from itertools import chain
 from typing import Literal
 
@@ -125,6 +126,21 @@ def _named_box(boxes, names, other_names=()):
     return None
 
 
+def _map_input(method):
+    @wraps(method)
+    def dispatch(self, *args, **kwargs):
+        if IS_MACOS:
+            from src.interaction.playcover import MAP_BUTTON, MAP_SHORTCUTS
+
+            device = getattr(getattr(self, "executor", None), "interaction", None)
+            if isinstance(device, GameInteraction):
+                with device.mapped_pointer(MAP_BUTTON, MAP_SHORTCUTS):
+                    return method(self, *args, **kwargs)
+        return method(self, *args, **kwargs)
+
+    return dispatch
+
+
 class MapMixin(TaskMixinBase):
     def _map_names(self, kind, entry):
         return [entry.name, *self.lang.map_names.matchers_for_all_locales(f"{kind}_{entry.id}")]
@@ -202,7 +218,11 @@ class MapMixin(TaskMixinBase):
         raise MapLocalizationError(f"Could not register terrain for map {area.id}")
 
     def _open_player_map(self):
-        if IS_MACOS and isinstance(self.executor.interaction, GameInteraction):
+        if (
+            IS_MACOS
+            and isinstance(self.executor.interaction, GameInteraction)
+            and not self.executor.interaction.mapped_pointer_enabled
+        ):
             self.executor.interaction.foreground_only("map")
         self._return_map_hud()
         next_press = 0
@@ -309,7 +329,16 @@ class MapMixin(TaskMixinBase):
             elif now >= check_after:
                 hud = self._map_hud(frame)
                 if point and not loading and sign and hud and (choice := self._map_text(frame, sign, MARKER_LIST)):
-                    self.click_with_alt(choice[0])
+                    device = getattr(getattr(self, "executor", None), "interaction", None)
+                    if (
+                        IS_MACOS
+                        and isinstance(device, GameInteraction)
+                        and device.mapped_pointer_enabled
+                        and device.keyboard()
+                    ):
+                        self.click(choice[0])
+                    else:
+                        self.click_with_alt(choice[0])
                     check_after = self.active_time() + 1
                     since = None
                 elif hud:
@@ -399,6 +428,9 @@ class MapMixin(TaskMixinBase):
         hwnd = self.hwnd.hwnd
         if isinstance(interaction, GameInteraction):
             if IS_MACOS:
+                if interaction.pan(dx, dy):
+                    self.sleep(0.5)
+                    return
                 interaction.foreground_only("map drag")
             else:
                 require_foreground(hwnd, activate=True)
@@ -1127,6 +1159,7 @@ class MapMixin(TaskMixinBase):
                 self._return_map_hud()
             return result
 
+    @_map_input
     def teleport_to(
         self,
         area_id: int,

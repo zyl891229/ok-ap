@@ -10,6 +10,7 @@ from functools import cache
 import cv2
 import numpy as np
 from ok.feature.Box import Box
+from ok.util.os_support import IS_MACOS
 
 from src.data.home_buildings import BUILDING_DIR, BuildingTemplate, HomeBuilding
 from src.image.home_items import matches_collection_preview
@@ -131,10 +132,11 @@ def _offset(line, index):
     return float((c - a) / max(2 * b - a - c, 1e-6))
 
 
-def _matches(frame, building, left, top, right, bottom):
+def _matches(frame, building, left, top, right, bottom, *, scale=1.0):
     height, width = frame.shape[:2]
-    x0, y0 = round(left * width / 1920), round(top * height / 1080)
-    area = frame[y0 : round(bottom * height / 1080), x0 : round(right * width / 1920)]
+    sx, sy = width * scale / 1920, height * scale / 1080
+    x0, y0 = round(left * sx), round(top * sy)
+    area = frame[y0 : round(bottom * sy), x0 : round(right * sx)]
     if area.size == 0 or not building.template:
         return
     template = _template(building.template)
@@ -179,14 +181,26 @@ def _matches(frame, building, left, top, right, bottom):
         peaks[max(0, y - _SIZE[1]) : y + _SIZE[1]] = 0
 
 
-def building_grid_clear(frame) -> bool:
-    """The tab reappears before the book has faded out of the gap between columns 2 and 3."""
+def _grid_columns(frame) -> int:
+    """Use the paper gaps to distinguish the four-column and enlarged three-column layouts."""
     h, w = frame.shape[:2]
-    # Compare against the exposed left margin to allow for capture brightness differences.
     paper = frame[round(0.21 * h) : round(0.72 * h) : 6, :, 1]
-    margin = paper[:, round(0.066 * w) : round(0.078 * w) : 4]
-    gap = paper[:, round(0.427 * w) : round(0.446 * w) : 4]
-    return bool(gap.size and margin.size and abs(gap.mean() - margin.mean()) < 5 and gap.std() < 5)
+
+    def clear(start, end, margin):
+        gap = paper[:, round(start * w) : round(end * w) : 4]
+        return bool(gap.size and margin.size and abs(gap.mean() - margin.mean()) < 5 and gap.std() < 5)
+
+    if clear(0.427, 0.446, paper[:, round(0.066 * w) : round(0.078 * w) : 4]):
+        return 4
+    if IS_MACOS:
+        margin = paper[:, round(0.082 * w) : round(0.09 * w) : 4]
+        if clear(0.307, 0.325, margin) and clear(0.533, 0.549, margin):
+            return 3
+    return 0
+
+
+def building_grid_clear(frame) -> bool:
+    return bool(_grid_columns(frame))
 
 
 def building_scroll_distance(before, after) -> int | None:
@@ -211,9 +225,12 @@ def find_building_cards(frame, building: HomeBuilding) -> dict[tuple[int, int], 
     cells: dict[tuple[int, int], Box] = {}
     if frame is None or not building.template:
         return cells
-    for column, x in enumerate(_COLUMNS):
-        for box in _matches(frame, building, x - 8, 136, x + _WIDTH + 16, 924):
-            row = int((box.center()[1] * 1080 / frame.shape[0] - 145) // _ROW_PITCH)
+    mobile = IS_MACOS and _grid_columns(frame) == 3
+    scale = 1.25 if mobile else 1.0
+    columns = (234, 581, 928) if mobile else _COLUMNS
+    for column, x in enumerate(columns):
+        for box in _matches(frame, building, x - 8, 136, x + _WIDTH + 16, 760 if mobile else 924, scale=scale):
+            row = int((box.center()[1] * 1080 / (frame.shape[0] * scale) - 145) // _ROW_PITCH)
             cells.setdefault((row, column), box)
     return cells
 

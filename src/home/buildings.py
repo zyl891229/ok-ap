@@ -7,6 +7,7 @@ from typing import Final
 
 from ok import WaitFailedException
 from ok.feature.Box import Box
+from ok.util.os_support import IS_MACOS
 
 from src.core.base_game_task import BaseGameTask
 from src.data.feature_list import FeatureList
@@ -39,7 +40,7 @@ class BuildingNavigator:
     QUEUE_THRESHOLD: Final = 0.94
     # 队列折角只出现在两处固定位置：普通生产/孵化桩（允许纵向上下滑入）与锻造铺倾斜队列。
     # 用大框叠加低阈值会在主界面 3D 场景、邮件、背包和弹窗边缘误匹配，导致误按 Esc 离开当前页。
-    STANDARD_QUEUE_BOX: Final = (0.232, 0.650, 0.266, 0.810)
+    STANDARD_QUEUE_BOX: Final = (0.232, 0.650, 0.284 if IS_MACOS else 0.266, 0.810)
     FORGE_QUEUE_BOX: Final = (0.172, 0.748, 0.207, 0.812)
     _NON_DETAIL_PAGES: Final = (page_home, page_main, page_menu)
     SCROLL_AFTER_SLEEP: Final = 0.0

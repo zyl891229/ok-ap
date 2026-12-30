@@ -4,6 +4,7 @@ from collections.abc import Callable
 
 import numpy as np
 from ok import Logger, WaitFailedException
+from ok.util.os_support import IS_MACOS
 
 from src.core.base_mixin._typing import TaskMixinBase
 from src.data.page import (
@@ -13,10 +14,13 @@ from src.data.page import (
     page_claim_popup,
     page_login,
     page_main,
+    page_menu,
     page_small_month_card,
 )
 from src.image.bond_level_up import bond_level_up_visible
 from src.image.loading_screen import loading_screen_visible
+from src.image.playcover_menu import menu_visible, navigation_links
+from src.interaction.desktop import GameInteraction
 
 logger = Logger.get_logger(__name__)
 
@@ -36,6 +40,8 @@ class UIMixin(TaskMixinBase):
 
     def _ui_page_appear_in_frame(self, page: Page | str, frame=None) -> bool:
         target_page = Page.get(page)
+        if IS_MACOS and target_page is page_menu and menu_visible(frame):
+            return True
         features = target_page.check_feature
         if features is None:
             return False
@@ -120,7 +126,9 @@ class UIMixin(TaskMixinBase):
         """
         dest_page = Page.get(destination)
 
-        Page.init_connection(dest_page)
+        interaction = getattr(getattr(self, "executor", None), "interaction", None)
+        overrides = navigation_links() if IS_MACOS and isinstance(interaction, GameInteraction) else {}
+        Page.init_connection(dest_page, overrides)
         if interval is None:
             interval = self.once_sleep_time
 
@@ -212,7 +220,7 @@ class UIMixin(TaskMixinBase):
                     continue
                 next_page = current_page.parent
                 if next_page is not None:
-                    button = current_page.links.get(next_page)
+                    button = overrides.get(current_page, current_page.links).get(next_page)
                     logger.info(f"Page switch: {current_page} -> {next_page} via {button}")
                     self._ui_execute_action(button)
                     if on_unknown is not None:

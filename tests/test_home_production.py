@@ -652,6 +652,18 @@ class ProductionPanelTests(unittest.TestCase):
         panel.count_idle_slots.assert_called_once_with(preview)
         self.task.click.assert_not_called()
 
+    def test_touch_quantity_uses_buttons_and_waits_for_verified_count(self):
+        self.task.executor.interaction.prefers_quantity_buttons = True
+        self.task.loop = Mock(return_value=[1, 1, None, 1, 1, 2, None, 2, 2])
+        self.task.sleep = Mock()
+        self.task.click = Mock(return_value=True)
+        self.task.send_key = Mock()
+        self.worker.has_red_ingredient_count = Mock(return_value=False)
+        self.worker._quantity = lambda frame: frame
+        self.assertEqual(self.worker._quantity_preview(lambda _: True, limit=2), (2, 2))
+        self.assertEqual([action.args[0] for action in self.task.click.call_args_list], [0.835, 0.835])
+        self.task.send_key.assert_not_called()
+
     def test_quantity_preview_waits_for_quantity_and_red_counts_to_settle(self):
         panel = self.worker
         frames = [(9, False), (3, True), (3, False), (3, False)]

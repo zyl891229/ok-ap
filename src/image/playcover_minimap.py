@@ -12,14 +12,35 @@ import numpy as np
 
 from src.image.team_portraits import valid_frame
 
-# Measured mobile placement relative to the original 1920-wide desktop template.
-_MOBILE_FEATURES = {"char_button": (-30, 24, 1.56)}
+# Offsets are measured at each desktop template's source resolution.
+_MOBILE_FEATURES = {
+    "char_button": (-30, 24, 1.56),
+    "mail_all_icon": (-168, -72, 1.25),
+    "mail_button_claim_all": (-83, 67, 1.25),
+    "commission_check": (27, -57, 1.25),
+    "commission_daily_material_check": (-95, -36, 1.25),
+    "home_kibo_manage": (-36, -34, 1.25),
+    "home_building_manage": (6, -106, 1.25),
+    "home_building_claim": (94, -89, 1.25),
+    "home_ranch_claim": (-66, -54, 1.25),
+    "home_claim_cross": (-12, -72, 1.25),
+    "home_levelup_popup": (-104, 20, 1.25),
+    "home_order_sell": (13, -43, 1.25),
+    "home_building_check": (-18, 10, 1.25),
+    "home_production_queue": (47, 14, 1.0),
+    "home_hatch_result": (-122, 25, 1.25),
+}
+
+
+def has_mobile_layout(name):
+    return isinstance(name, str) and name in _MOBILE_FEATURES
 
 
 def adjust_mobile_feature(name, feature):
     if name not in _MOBILE_FEATURES:
         return
     dx, dy, scale = _MOBILE_FEATURES[name]
+    feature.desktop_reference = (feature.x, feature.y, feature.mat)
     feature.x += round(dx * feature.scaling)
     feature.y += round(dy * feature.scaling)
     feature.mat = cv2.resize(feature.mat, None, fx=scale, fy=scale)

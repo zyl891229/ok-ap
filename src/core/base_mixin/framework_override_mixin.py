@@ -6,8 +6,10 @@ import cv2
 from ok import Box
 from ok.core.events import communicate
 from ok.feature.FeatureSet import adjust_coordinates
+from ok.util.os_support import IS_MACOS
 
 from src.core.base_mixin._typing import TaskMixinBase
+from src.image.playcover_minimap import has_mobile_layout
 from src.interaction import mouse
 from src.interaction.child_session import is_child_session_interaction, is_child_session_window
 from src.interaction.cloud_game import CLOUD_SCROLL_CHUNK_TICKS, CloudInteraction
@@ -70,30 +72,52 @@ class FrameworkOverrideMixin(TaskMixinBase):
             feature_name = [self.get_feature_by_resolution(name) for name in feature_name]
         else:
             feature_name = self.get_feature_by_resolution(feature_name)
-        return super().find_feature(
-            feature_name,
-            horizontal_variance,
-            vertical_variance,
-            threshold,
-            use_gray_scale,
-            x,
-            y,
-            to_x,
-            to_y,
-            width,
-            height,
-            box,
-            canny_lower,
-            canny_higher,
-            frame_processor,
-            template,
-            match_method,
-            screenshot,
-            mask_function,
-            frame,
-            limit,
-            target_height,
-        )
+        # Keep both HUD layouts available on macOS, including when replaying desktop frames.
+        dual_layout = IS_MACOS and has_mobile_layout(feature_name) and template is None
+        if dual_layout and frame is None:
+            frame = self.executor.frame
+
+        def match(region, image):
+            return super(FrameworkOverrideMixin, self).find_feature(
+                feature_name,
+                horizontal_variance,
+                vertical_variance,
+                threshold,
+                use_gray_scale,
+                x,
+                y,
+                to_x,
+                to_y,
+                width,
+                height,
+                region,
+                canny_lower,
+                canny_higher,
+                frame_processor,
+                image,
+                match_method,
+                screenshot,
+                mask_function,
+                frame,
+                limit,
+                target_height,
+            )
+
+        matches = match(box, template)
+        if matches or not dual_layout or frame is None:
+            return matches
+        features = self.executor.feature_set
+        reference = getattr(features.get_feature_by_name(frame, feature_name), "desktop_reference", None)
+        if reference is None:
+            return matches
+        left, top, template = reference
+        if box is None and x == y == -1:
+            dx = frame.shape[1] * (horizontal_variance or features.default_horizontal_variance)
+            dy = frame.shape[0] * (vertical_variance or features.default_vertical_variance)
+            box = Box(
+                round(left - dx), round(top - dy), round(2 * dx) + template.shape[1], round(2 * dy) + template.shape[0]
+            )
+        return match(box, template)
 
     def find_one(
         self,
@@ -359,7 +383,11 @@ class FrameworkOverrideMixin(TaskMixinBase):
         ):
             effective_step = CLOUD_SCROLL_CHUNK_TICKS
         chunks = _scroll_chunks(int(count), effective_step)
-        if is_child_session_interaction(interaction) or is_child_session_window(getattr(self, "hwnd", None)):
+        if (
+            (IS_MACOS and getattr(interaction, "mapped_pointer_enabled", False) is True)
+            or is_child_session_interaction(interaction)
+            or is_child_session_window(getattr(self, "hwnd", None))
+        ):
             for idx, chunk in enumerate(chunks):
                 super().scroll(px, py, chunk)
                 if idx + 1 < len(chunks) and step_sleep > 0:

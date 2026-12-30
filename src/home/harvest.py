@@ -1,6 +1,6 @@
 """Home harvest and level-up dialog handling."""
 
-from ok import TaskDisabledException
+from ok import Box, TaskDisabledException
 
 from src.data.feature_list import FeatureList
 from src.data.page import page_home
@@ -17,11 +17,26 @@ def find_levelup_popup(task, frame):
     feature = templates.get_feature_by_name(frame, name)
     if feature is None:
         return None
+    image = feature.mat
+    # The framework keeps the named box in desktop coordinates even when
+    # the feature processor has moved and resized the mobile template.
+    if isinstance(reference := getattr(feature, "desktop_reference", None), tuple):
+        target = task.find_one(
+            name,
+            frame=frame,
+            box=Box(feature.x, feature.y, image.shape[1], image.shape[0]).scale(1.5),
+            template=local_contrast_map(image),
+            frame_processor=local_contrast_map,
+            threshold=0.70,
+        )
+        if target:
+            return target
+        image = reference[2]
     return task.find_one(
         name,
         frame=frame,
         box=templates.get_box_by_name(frame, name).scale(1.5),
-        template=local_contrast_map(feature.mat),
+        template=local_contrast_map(image),
         frame_processor=local_contrast_map,
         threshold=0.70,
     )

@@ -326,7 +326,9 @@ class _QuantityDialog(Dialog):
                 self.panel.setFixedWidth(max_width)
             if self._note is not None:
                 self._note.ensurePolished()
-                line_h = self._note.fontMetrics().lineSpacing()
+                metrics = self._note.fontMetrics()
+                # macOS 的中文回退字体可能比默认字体行距更高，空提示也预留一行。
+                line_h = max(metrics.lineSpacing(), metrics.size(0, self.tr("未盘点")).height())
                 if self._note.minimumHeight() != line_h:
                     self._note.setMinimumHeight(line_h)
             max_panel_height = max(0, self.height() - 2 * margin)

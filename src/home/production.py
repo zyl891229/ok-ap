@@ -435,8 +435,8 @@ class ProductionPanel:
 
     has_red_ingredient_count = staticmethod(has_red_ingredient_count)
 
-    def _cloud_quantity(self, verify, limit: int):
-        """Keep focus off the cloud IME. The caller accounts for the actual batch size."""
+    def _quantity_by_buttons(self, verify, limit: int):
+        """Avoid text entry. The caller accounts for the actual batch size."""
         previous = None
         tried_max = False
         requested_max_from = None
@@ -481,12 +481,17 @@ class ProductionPanel:
                 elif x == 0.835:
                     increased_from = count
             previous = None
-        raise HomeReadError("Could not verify cloud production quantity")
+        raise HomeReadError("Could not verify production quantity with buttons")
 
     def _quantity_preview(self, verify, limit=None):
         """少输一位、失焦或吞回车都会留下旧值。每次重新聚焦并输入整个数量。"""
-        if limit is not None and isinstance(self.task.executor.interaction, CloudInteraction):
-            return self._cloud_quantity(verify, limit)
+        if limit is not None:
+            interaction = self.task.executor.interaction
+            if (
+                isinstance(interaction, CloudInteraction)
+                or getattr(interaction, "prefers_quantity_buttons", False) is True
+            ):
+                return self._quantity_by_buttons(verify, limit)
         previous = entered_from = None
         retry_at = 0.0
         for frame in self.task.loop(8, raise_if_time_out=False):

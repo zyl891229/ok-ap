@@ -106,6 +106,71 @@ class MacRouteTest(unittest.TestCase):
         self.assertEqual(self.route.sleep.call_args_list[1].args, (self.device.movement_settle_seconds,))
         self.route._route_turn.assert_not_called()
 
+    def test_quantity_keys_stop_before_background_slot_switch(self):
+        from src.interaction.mouse import InputFocusError
+
+        self.api.foreground.return_value = True
+        with (
+            self.assertRaises(InputFocusError),
+            self.device.foreground_text_keys(),
+            patch.object(self.device, "resolve_key", return_value="q"),
+        ):
+            self.device.send_key("2", 0)
+            self.api.foreground.return_value = False
+            self.device.send_key("1", 0)
+        self.assertEqual([call.args for call in self.api.key.call_args_list], [(22, "2", True), (22, "2", False)])
+        self.api.mouse.assert_not_called()
+
+    def test_daily_and_home_use_mapped_clicks_in_one_time_sessions(self):
+        from src.tasks.onetime.daily_task import DailyTask
+        from src.tasks.onetime.home_daily_task import HomeDailyTask
+
+        for task_type in (DailyTask, HomeDailyTask):
+            task = Mock(spec=task_type, paused=False)
+            device = type(self.device)(self.capture, mode="auto", profile=self.spec["profile"])
+            task.executor = Mock(interaction=device, paused=False)
+            with (
+                device.input_session(task),
+                patch("ok.device.macos.mapped_button") as binding,
+                patch.object(device, "foreground_only", side_effect=AssertionError("unexpected foreground dependency")),
+            ):
+                device.click(400, 225)
+                self.assertTrue(device.mapped_pointer_enabled)
+                binding.assert_called_once()
+            self.assertFalse(device.mapped_pointer_enabled)
+        self.api.mouse.assert_not_called()
+
+    def test_teleport_routes_keys_pan_and_click_only_inside_map(self):
+        from src.core.base_mixin.map_mixin import MapMixin
+        from src.route.shiny_alert import ShinyAlert
+
+        task = Mock(executor=self.route.executor, hwnd=self.capture)
+        point = Mock(spawn_xz=(0, 0))
+        area = Mock()
+        area.waypoint.return_value = point
+
+        def open_map(area_id):
+            self.device.send_key("m", 0)
+            MapMixin._pan_map(task, 800, 450, 200, 30)
+            self.device.click(100, 90)
+            self.device.send_key("esc", 0)
+            raise ShinyAlert("stop", None, notification_frame=None)
+
+        task.open_region_map.side_effect = open_map
+        with (
+            patch("src.core.base_mixin.map_mixin.map_catalog", return_value={1: area}),
+            patch("ok.device.macos.mapped_button") as binding,
+            patch.object(self.device, "_wait", return_value=True),
+            self.assertRaises(ShinyAlert),
+        ):
+            MapMixin.teleport_to(task, 1, 2)
+        self.assertEqual(binding.call_args.args[2:5], ("f6", 0.125, 0.2))
+        self.assertEqual([c.args[1] for c in self.api.key.call_args_list if c.args[2]], ["m", "right", "f6", "esc"])
+        self.assertFalse(self.device.mapped_pointer_enabled)
+        self.assertFalse(self.device.has_held_inputs)
+        self.api.mouse.assert_not_called()
+        self.api.activate.assert_not_called()
+
     def test_mobile_walk_turns_before_moving_and_checks_another_frame(self):
         from src.route.store import RoutePose
 

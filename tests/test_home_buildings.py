@@ -82,6 +82,16 @@ class BuildingRecognitionTest(unittest.TestCase):
         cls.worker = read(ROOT / "tests/fixtures/home_orders/assigned_smeltery.png")[26:113, 188:234, :3]
         cls.harvest = read(ROOT / "ok_templates/screenshot_20261127_221128.png")[198:252, 573:639, :3]
 
+    @patch("src.image.home_buildings.IS_MACOS", True)
+    def test_playcover_grid_uses_three_columns_and_checks_both_gaps(self):
+        frame = read(ROOT / "tests/fixtures/home_buildings/playcover_grid.png")
+        self.assertTrue(building_grid_clear(frame))
+        self.assertEqual(set(find_building_cards(frame, HomeBuilding.ORCHARD)), {(0, 2)})
+        self.assertEqual(set(find_building_cards(frame, HomeBuilding.COOKING_POT)), {(1, 1)})
+        self.assertFalse(find_building_cards(frame, HomeBuilding.HATCH_STATION))
+        frame[:, 680:710] = 0
+        self.assertFalse(building_grid_clear(frame))
+
     def test_real_grids_include_obstructed_cells_and_no_extra_matches(self):
         for name, rows in GRIDS.items():
             frame = read(ROOT / f"ok_templates/{name}.png")

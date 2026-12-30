@@ -1,3 +1,4 @@
+import sys
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, Mock, call
@@ -126,6 +127,19 @@ class HatchClaimTests(unittest.TestCase):
             self.actions,
             [(3, "home_hatch_collect"), (4, (0.5, 0.93)), (8, "home_hatch_collect"), (9, (0.5, 0.93))],
         )
+
+    @unittest.skipUnless(sys.platform == "darwin", "PlayCover layout")
+    def test_playcover_book_and_result(self):
+        book = _read("tests/fixtures/home_hatch/playcover_book.png")
+        result = _read("tests/fixtures/home_hatch/playcover_result.png")
+        self.task.executor.method.height, self.task.executor.method.width = book.shape[:2]
+        self.assertTrue(self.collector.nav.on_building(book, self.collector.building))
+        empty = book.copy()
+        empty[550:930, 440:501] = 0
+        self.task.active_time = lambda: self.tick * 0.5
+        self.replay(book, result, *([empty] * 4))
+        self.collector.process_building()
+        self.assertEqual(self.actions, [(1, "home_hatch_collect"), (2, (0.5, 0.93))])
 
     def test_frame_gap_cannot_confirm_empty_queue(self):
         self.replay(self.empty, self.empty, self.queue, self.result, *([self.empty] * 4))

@@ -291,9 +291,9 @@ class RuntimeMixin(TaskMixinBase):
             if self.executor.interaction is not device:
                 return
             self.smooth_drag(start, end, duration=duration)
-            if isinstance(device, GameInteraction):
+            if IS_WINDOWS and isinstance(device, GameInteraction):
                 # smooth_drag 只移动系统光标，本机松键消息还需要更新客户区落点。
-                device.move(*self.normalize_pos(end), down_btn=win32con.MK_LBUTTON if IS_WINDOWS else 1)
+                device.move(*self.normalize_pos(end), down_btn=win32con.MK_LBUTTON)
             self.sleep(0.1)
         finally:
             release_held_input(device, "left", mouse=True)

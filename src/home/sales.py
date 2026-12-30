@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from src.account.store import account_key
@@ -323,9 +324,14 @@ class HomeSales:
                 elif adding:
                     continue
                 elif view.quantity_selected(image):
-                    for digit in str(quantity):
-                        task.send_key(digit, after_sleep=0.04)
-                    task.send_key("enter")
+                    interaction = task.executor.interaction
+                    guard = getattr(interaction, "foreground_text_keys", None)
+                    with guard() if guard else nullcontext(True) as ready:
+                        if not ready:
+                            continue
+                        for digit in str(quantity):
+                            task.send_key(digit, after_sleep=0.04)
+                        task.send_key("enter")
                 else:
                     task.click(1516 / 1920, 663 / 1080)
                 next_input = task.active_time() + 0.45

@@ -5,6 +5,9 @@ from pathlib import Path
 from src.image.team_portraits import SLOT_COUNT
 from src.interaction.desktop import GameInteraction
 
+MAP_BUTTON = "f6"
+MAP_SHORTCUTS = ("m", "esc")
+
 
 def desktop_config(executables):
     return {
@@ -16,7 +19,7 @@ def desktop_config(executables):
         "camera": ("up", "right", "down", "left"),
         # One 160 ms joystick pulse measured 26 degrees. Navigation starts at 0.08 degrees/count.
         "camera_step": 26 / 0.08,
-        "foreground_keys": ("m", "t", "esc", "alt"),
+        "foreground_keys": ("m", "t", "esc", "alt", "h", "f", "enter"),
         "bindings": {
             "mouse:middle": "f6",
             "mouse:left": "f7",

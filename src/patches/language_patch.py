@@ -48,6 +48,16 @@ def install_language_patch():
     excluded = {lang.value.language() for lang in config.Language if lang.name != "AUTO" and lang.name not in members}
     if system.language() in excluded:
         system = QLocale(i18n.DEFAULT_LOCALE)
+    elif system.name() not in i18n.SUPPORTED_LOCALES:
+        # macOS can combine a preferred language with an unrelated region (e.g. zh_US).
+        system = next(
+            (
+                value
+                for value in members.values()
+                if value.language() == system.language() and value.script() == system.script()
+            ),
+            system,
+        )
     members["AUTO"] = system
     languages = cast("type[config.Language]", Enum("Language", members))
 

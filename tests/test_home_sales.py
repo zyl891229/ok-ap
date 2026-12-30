@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from itertools import product
 from pathlib import Path
@@ -11,6 +12,7 @@ import cv2
 import numpy as np
 from ok import Box
 from ok.feature.FeatureSet import FeatureSet
+from ok.task.exceptions import TaskDisabledException
 
 from src.config import config
 from src.core.base_game_task import BaseGameTask
@@ -178,6 +180,7 @@ class HomeSalesTests(_Storage):
     def setUp(self):
         super().setUp()
         executor = screen_executor()
+        executor.interaction = Mock(spec=[])
         executor.feature_set = self.features
         executor.device_manager.hwnd_window.exe_full_path = "AzurPromiliaJP.exe"
         self.task: Any = BaseGameTask(executor, Mock(tr=str))
@@ -636,6 +639,36 @@ class HomeSalesTests(_Storage):
             self.task.send_key.call_args_list,
             [call("1", after_sleep=0.04), call("2", after_sleep=0.04), call("enter")] * 2,
         )
+
+    def test_quantity_entry_requires_a_fresh_panel_after_waiting_for_focus(self):
+        ready = iter([False, True])
+        entered = []
+
+        class Interaction:
+            @contextmanager
+            def foreground_text_keys(self):
+                entered.append(True)
+                try:
+                    yield next(ready)
+                finally:
+                    entered.pop()
+
+        self.task.executor.interaction = Interaction()
+        self.task.send_key.side_effect = lambda *args, **kwargs: self.assertTrue(entered)
+        self.replay(self.empty, self.empty, self.focus, self.unknown, self.focus, self.typed, self.twelve)
+        self.assertEqual(self.sales._prepare({9002901: 12}), _Sale({9002901: 12}, 300, (0, 10_000_000), True))
+        self.assertEqual(
+            self.task.send_key.call_args_list,
+            [call("1", after_sleep=0.04), call("2", after_sleep=0.04), call("enter")],
+        )
+        self.assertFalse(entered)
+
+    def test_interrupted_quantity_entry_does_not_retry_or_press_enter(self):
+        self.task.send_key.side_effect = TaskDisabledException()
+        self.replay(self.empty, self.empty, self.focus, self.focus)
+        with self.assertRaises(TaskDisabledException):
+            self.sales._prepare({9002901: 12})
+        self.task.send_key.assert_called_once_with("1", after_sleep=0.04)
 
     def test_insufficient_stock_or_existing_selection_never_submitted(self):
         for source in (self.empty, self.one, self.panel, self.unknown):

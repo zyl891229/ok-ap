@@ -1,7 +1,9 @@
 from ok.util.os_support import IS_MACOS
 
 if IS_MACOS:
-    from ok import og
+    from contextlib import contextmanager
+
+    from ok import TriggerTask, og
     from ok.device.macos import MacFocusError, MacInteraction
 
     from src.interaction.key import require_input
@@ -10,6 +12,21 @@ if IS_MACOS:
     class GameInteraction(MacInteraction):
         # mac-ap waits for the mobile stick to settle after releasing a movement gesture.
         movement_settle_seconds = 0.37
+        prefers_quantity_buttons = True
+        # Nine wheel ticks move one row. A size-84 reversal moved 394 px at 1108p.
+        scroll_stick = (9, 84)
+
+        @contextmanager
+        def input_session(self, task):
+            from src.core.base_game_task import BaseGameTask
+            from src.interaction.playcover import MAP_BUTTON, MAP_SHORTCUTS
+
+            with super().input_session(task):
+                if isinstance(task, BaseGameTask) and not isinstance(task, TriggerTask):
+                    with self.mapped_pointer(MAP_BUTTON, MAP_SHORTCUTS):
+                        yield
+                else:
+                    yield
 
         def _guard(self, point=None):
             from src.interaction.mouse import InputFocusError
